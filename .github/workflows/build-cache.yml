@@ -5,6 +5,9 @@ name: build-cache
 # sketch with one rustc call instead of compiling everything first.
 # scripts/create-release.py --ci runs it and downloads the results into
 # cache/ before zipping a release.
+#
+# It also builds the tree-sitter library for each platform (native job), which
+# goes inside RustMode.jar. Run fails without it.
 
 # Pushing a v* tag also makes the GitHub release: RustMode.zip, with
 # every platform's caches, and RustMode.txt (release job, below).
@@ -154,12 +157,53 @@ jobs:
           if-no-files-found: error
           compression-level: 1
 
+  # ── tree-sitter library, one per platform ──────────────────────────────────
+  # native/build.sh compiles java-tree-sitter, tree-sitter and the Rust grammar
+  # into one library. Each is loaded and used on its own platform before it ships.
+  native:
+    name: Tree-sitter library (${{ matrix.platform }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-22.04,     platform: linux-x86-64 }    # 22.04: runs on older glibc too
+          - { os: ubuntu-22.04-arm, platform: linux-arm64 }
+          - { os: macos-15-intel,   platform: macos-x86-64 }
+          - { os: macos-latest,     platform: macos-arm64 }
+          - { os: windows-latest,   platform: windows-x86-64 }  # MinGW g++, static runtime
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Build
+        shell: bash
+        run: |
+          # Git Bash on Windows needs a POSIX path for JAVA_HOME
+          if command -v cygpath >/dev/null; then export JAVA_HOME=$(cygpath -u "$JAVA_HOME"); fi
+          LIB_PLATFORM=${{ matrix.platform }} native/build.sh rust
+
+      - name: Test (turn a sketch into Rust with it)
+        shell: bash
+        run: scripts/ci/smoke-native.sh
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: native-${{ matrix.platform }}
+          path: lib/${{ matrix.platform }}/*java-tree-sitter*
+          if-no-files-found: error
+
   # ── GitHub release (v* tags) ───────────────────────────────────────────────
   release:
     name: Release
-    needs: cache
-    # a platform whose cache failed just builds with cargo the first time
-    if: ${{ always() && startsWith(github.ref, 'refs/tags/v') }}
+    needs: [cache, native]
+    # a platform whose cache failed just builds with cargo the first time, but
+    # without its tree-sitter library Run fails, so all of those are required
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.native.result == 'success' }}
     runs-on: ubuntu-22.04
     permissions:
       contents: write
@@ -197,6 +241,22 @@ jobs:
             n=${d#artifacts/cache-}; rend=${n##*-}; plat=${n%-*}
             mkdir -p "cache/$plat"; rm -rf "cache/$plat/$rend"; mv "$d" "cache/$plat/$rend"
             echo "cache/$plat/$rend"
+          done
+          rm -rf artifacts
+
+      # create-release.py stops the release if one is missing from the jar
+      - name: Download the tree-sitter libraries
+        uses: actions/download-artifact@v6
+        with:
+          pattern: native-*
+          path: artifacts/
+
+      - name: Put them in lib/
+        run: |
+          for d in artifacts/native-*; do
+            plat=${d#artifacts/native-}
+            mkdir -p "lib/$plat"; mv "$d"/* "lib/$plat/"
+            ls -l "lib/$plat"
           done
           rm -rf artifacts
 

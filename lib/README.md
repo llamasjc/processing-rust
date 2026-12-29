@@ -1,25 +1,14 @@
-# natives/
+# lib/
 
-Drop the tree-sitter-rust native grammar library for each platform here.
-The filename must be exactly:
+The tree-sitter library Rust Mode parses sketches with, one per platform.
+Without it, Run fails. It isn't in git; `gradle jar` packs what is here into
+mode/RustMode.jar, and RustMode.java loads it from there.
 
-  linux-x86-64/   libtree-sitter-rust.so
-  macos-arm64/    libtree-sitter-rust.dylib
-  macos-x86-64/   libtree-sitter-rust.dylib
-  windows-x86-64/ tree-sitter-rust.dll
+    linux-x86-64/    libjava-tree-sitter.so
+    linux-arm64/     libjava-tree-sitter.so
+    macos-x86-64/    libjava-tree-sitter.dylib
+    macos-arm64/     libjava-tree-sitter.dylib
+    windows-x86-64/  java-tree-sitter.dll
 
-Build from source:
-
-  git clone https://github.com/tree-sitter/tree-sitter-rust
-  cd tree-sitter-rust
-  # Linux / macOS:
-  gcc -shared -fPIC -o libtree-sitter-rust.so src/parser.c src/scanner.c -I./src
-  # Windows (MSVC): cl /LD src/parser.c src/scanner.c /I src /Fe:tree-sitter-rust.dll
-
-If CppMode already compiled tree-sitter-cpp, the same build system will
-produce the Rust grammar - just swap the source directory.
-
-RustMode loads the library at startup via Languages.rust() from the
-serenade java-tree-sitter binding. The binding looks for the library on
-java.library.path; the build.gradle bundles these into the jar so the IDE
-can extract and load them automatically.
+Build the one for your computer with `native/build.sh`, then `gradle jar`.
+For a release, .github/workflows/build-cache.yml builds and tests all five.

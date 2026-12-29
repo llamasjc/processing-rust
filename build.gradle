@@ -100,9 +100,10 @@ jar {
     archiveFileName    = 'RustMode.jar'
     destinationDirectory = file("${projectDir}/mode")
 
-    // Bundle the native tree-sitter-rust grammar for each platform so
+    // Bundle the tree-sitter library (native/build.sh) for each platform so
     // RustMode.loadNativeTreeSitter() can extract it at startup.
     from("${projectDir}/lib/linux-x86-64")   { into 'lib/linux-x86-64'   }
+    from("${projectDir}/lib/linux-arm64")    { into 'lib/linux-arm64'    }
     from("${projectDir}/lib/macos-arm64")     { into 'lib/macos-arm64'    }
     from("${projectDir}/lib/macos-x86-64")    { into 'lib/macos-x86-64'   }
     from("${projectDir}/lib/windows-x86-64")  { into 'lib/windows-x86-64' }

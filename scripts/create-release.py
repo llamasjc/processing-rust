@@ -17,7 +17,10 @@ you already have in cache/ (the same ones your IDE uses) plus the jar.
    the command that rebuilds it; nothing is built unless you ask.
    cache/*/libprocessing-fork (built from ~/lp-fork for your IDE) never
    goes in.
-2. Builds the mode jar (gradle jar).
+2. Builds the mode jar (gradle jar) and checks that it has the tree-sitter
+   library of every platform. Run fails without it, so a missing one stops
+   the release. native/build.sh builds the one for this computer; --ci gets
+   all of them.
 3. Zips the folder.
 
 Keep the caches fresh in your own copy with:
@@ -26,7 +29,10 @@ Keep the caches fresh in your own copy with:
 They share one target folder, so Bevy compiles once.
 
     --build-cache  rebuild stale caches for this platform first
-    --ci           also fetch every platform's cache from GitHub first
+    --ci           also fetch every platform's cache and tree-sitter library
+                   from GitHub first
+    --partial      zip even if other platforms' tree-sitter libraries are
+                   missing (to try the zip on this computer, not to publish)
 """
 import importlib.util, json, os, shutil, subprocess, sys, tempfile, time, zipfile, datetime
 from pathlib import Path
@@ -34,6 +40,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 PLATFORMS = ["linux-x86-64", "linux-arm64", "macos-x86-64", "macos-arm64", "windows-x86-64"]
 RENDERERS = ["cpu", "libprocessing"]
+# what RustMode.java loads from the jar on each platform
+NATIVE_LIBS = {
+    "linux-x86-64": "libjava-tree-sitter.so",
+    "linux-arm64": "libjava-tree-sitter.so",
+    "macos-x86-64": "libjava-tree-sitter.dylib",
+    "macos-arm64": "libjava-tree-sitter.dylib",
+    "windows-x86-64": "java-tree-sitter.dll",
+}
 SKIP_DIRS = {".git", ".github", "dist", "release-notes", "artifacts", "target", "build", ".gradle", "__pycache__"}
 WORKFLOW = "build-cache.yml"
 LP_SKIP = {p for p in os.environ.get("RUSTMODE_LP_SKIP", "").replace(",", " ").split() if p}
@@ -109,6 +123,14 @@ def ci_caches():
             print(f"{WORKFLOW}: {d.get('conclusion')}")
             break
         time.sleep(30)
+    for plat, lib in NATIVE_LIBS.items():
+        with tempfile.TemporaryDirectory() as tmp:
+            if gh("run", "download", str(run_id), "--repo", repo, "--name", f"native-{plat}", "--dir", tmp).returncode != 0:
+                continue
+            dest = ROOT / "lib" / plat
+            dest.mkdir(parents=True, exist_ok=True)
+            shutil.copy(Path(tmp) / lib, dest / lib)
+            print(f"  native-{plat}: downloaded")
     for plat in PLATFORMS:
         for rend in RENDERERS:
             name = f"cache-{plat}-{rend}"
@@ -134,6 +156,20 @@ def build_jar():
     r = subprocess.run(["gradle", "jar", "-q"], cwd=ROOT)
     if r.returncode != 0:
         sys.exit("gradle jar failed")
+
+
+def check_jar(partial):
+    """Run needs the tree-sitter library, so don't ship a jar without it."""
+    with zipfile.ZipFile(ROOT / "mode" / "RustMode.jar") as z:
+        have = {i.filename for i in z.infolist() if i.file_size > 0}
+    missing = [p for p, lib in NATIVE_LIBS.items() if f"lib/{p}/{lib}" not in have]
+    for p in NATIVE_LIBS:
+        print(f"{p}: tree-sitter library {'MISSING, Run will fail there' if p in missing else 'ok'}")
+    if bc.platform_dir() in missing:
+        sys.exit("RustMode.jar has no tree-sitter library for this computer. Build it with native/build.sh")
+    if missing and not partial:
+        sys.exit("RustMode.jar has no tree-sitter library for " + ", ".join(missing)
+                 + ". Get them with --ci, or use --partial for a zip that is only for trying out.")
 
 
 def make_zip(version):
@@ -201,4 +237,5 @@ if __name__ == "__main__":
     local_caches("--build-cache" in sys.argv)
     print(f"RustMode {version or '(no prettyVersion in mode.properties)'}")
     build_jar()
+    check_jar("--partial" in sys.argv)
     make_zip(version)

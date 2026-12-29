@@ -44,7 +44,7 @@ public class RustMode extends Mode {
   /**
    * Load {@code lib/<platform>/libjava-tree-sitter} from the jar.
    *
-   * <p>That one library holds the serenade JNI bridge, the tree-sitter runtime
+   * <p>That one library holds the java-tree-sitter JNI bridge, the tree-sitter runtime
    * and the Rust grammar, all linked statically by {@code native/build.sh}.
    * Nothing is taken from the system, so a distro tree-sitter update can't
    * break the mode.
