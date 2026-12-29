@@ -25,7 +25,7 @@ fn setup() {
     lines = load_strings("cars2.tsv");
     records = vec![Record::default(); lines.len()];
     for i in 0..lines.len() {
-        let pieces = split(&lines[i], &TAB.to_string());  // Load data into array
+        let pieces = split(&lines[i], "\t");  // Load data into array
         if pieces.len() == 9 {
             records[recordCount as usize] = Record::new(&pieces);
             recordCount += 1;

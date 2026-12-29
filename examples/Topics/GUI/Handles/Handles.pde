@@ -14,7 +14,7 @@ fn setup() {
     handles = vec![Handle::default(); num as usize];
     let hsize: i32 = 10;
     for i in 0..handles.len() {
-        handles[i] = Handle::new((width() / 2.0) as i32, (10 + i * 15) as i32, 50 - hsize / 2, 10, &handles);
+        handles[i] = Handle::new((width() / 2.0) as i32, (10 + i * 15) as i32, 50 - hsize / 2, 10);
     }
 }
 
@@ -22,7 +22,9 @@ fn draw() {
     background(153);
 
     for i in 0..handles.len() {
-        handles[i].update(firstMousePress);
+        // Is any handle being dragged?
+        let otherslocked = handles.iter().any(|h| h.locked);
+        handles[i].update(firstMousePress, otherslocked);
         handles[i].display();
     }
 
@@ -58,12 +60,10 @@ struct Handle {
     over: bool,
     press: bool,
     locked: bool,
-    otherslocked: bool,
-    others: Vec<Handle>,
 }
 
 impl Handle {
-    fn new(ix: i32, iy: i32, il: i32, is: i32, o: &[Handle]) -> Handle {
+    fn new(ix: i32, iy: i32, il: i32, is: i32) -> Handle {
         let mut this = Handle {
             x: ix,
             y: iy,
@@ -74,29 +74,17 @@ impl Handle {
             over: false,
             press: false,
             locked: false,
-            otherslocked: false,
-            others: Vec::new(),
         };
         this.boxx = this.x + this.stretch - this.size / 2;
         this.boxy = this.y - this.size / 2;
-        this.others = o.to_vec();
         this
     }
 
-    fn update(&mut self, firstMousePress: bool) {
+    fn update(&mut self, firstMousePress: bool, otherslocked: bool) {
         self.boxx = self.x + self.stretch;
         self.boxy = self.y - self.size / 2;
 
-        for i in 0..self.others.len() {
-            if self.others[i].locked == true {
-                self.otherslocked = true;
-                break;
-            } else {
-                self.otherslocked = false;
-            }
-        }
-
-        if self.otherslocked == false {
+        if otherslocked == false {
             self.over_event();
             self.press_event(firstMousePress);
         }

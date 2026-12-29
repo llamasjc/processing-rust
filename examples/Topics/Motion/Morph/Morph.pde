@@ -59,7 +59,7 @@ fn draw() {
 
     // Look at each vertex
     for i in 0..circle.len() {
-        let mut v1: PVector;
+        let v1: PVector;
         // Are we lerping to the circle or square?
         if state {
             v1 = circle[i];
@@ -70,6 +70,7 @@ fn draw() {
         let mut v2: PVector = morph[i];
         // Lerp to the target
         v2.lerp(&v1, 0.1);
+        morph[i] = v2;
         // Check how far we are from target
         totalDistance += v1.dist(&v2);
     }

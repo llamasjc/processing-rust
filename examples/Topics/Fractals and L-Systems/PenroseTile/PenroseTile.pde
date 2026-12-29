@@ -9,7 +9,7 @@ let mut ds: PenroseLSystem = PenroseLSystem::default();
 fn setup() {
     size(640, 360);
     ds = PenroseLSystem::new();
-    ds.l_system.simulate(4);
+    ds.simulate(4);
 }
 
 fn draw() {
@@ -151,6 +151,12 @@ impl PenroseLSystem {
 
     fn get_age(&self) -> i32 {
         return self.l_system.generations;
+    }
+
+    fn simulate(&mut self, gen_: i32) {
+        while self.get_age() < gen_ {
+            self.l_system.production = self.iterate(&self.l_system.production.clone(), &self.l_system.rule.clone());
+        }
     }
 
     fn render(&mut self) {

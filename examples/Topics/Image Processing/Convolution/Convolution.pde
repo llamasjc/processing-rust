@@ -8,7 +8,6 @@
  */
 
 let mut pixels: Vec<u32> = Vec::new();  // filled by load_pixels()
-let mut img_pixels: Vec<u32> = Vec::new();  // filled by load_pixels()
 let mut img: u64 = 0;
 let mut effect: i32 = 0;
 let w: i32 = 120;
@@ -75,10 +74,11 @@ fn draw() {
     let yend: i32 = (constrain(mouse_y() + (w / 2) as f32, 0.0, img.height())) as i32;
     let matrixsize: i32 = 3;
     pixels = load_pixels();
+    let img_pixels = img.load_pixels();
     // Begin our loop for every pixel in the smaller image
     for x in xstart..xend {
         for y in ystart..yend {
-            let c: Color = convolution(x, y, &kernels[effect as usize], matrixsize, img);
+            let c: Color = convolution(x, y, &kernels[effect as usize], matrixsize, img, &img_pixels);
             let loc: i32 = (x as f32 + y as f32 * img.width()) as i32;
             pixels[loc as usize] = c.to_argb();
         }
@@ -89,8 +89,7 @@ fn draw() {
     text(&effect_names[effect as usize], 4.0, 24.0);
 }
 
-fn convolution(x: i32, y: i32, matrix: &[Vec<f32>], matrixsize: i32, img: u64) -> Color {
-    let img_pixels = img.load_pixels();
+fn convolution(x: i32, y: i32, matrix: &[Vec<f32>], matrixsize: i32, img: u64, img_pixels: &[u32]) -> Color {
     let mut rtotal: f32 = 0.0;
     let mut gtotal: f32 = 0.0;
     let mut btotal: f32 = 0.0;
