@@ -51,6 +51,8 @@ NATIVE_LIBS = {
 SKIP_DIRS = {".git", ".github", "dist", "release-notes", "artifacts", "target", "build", ".gradle", "__pycache__"}
 WORKFLOW = "build-cache.yml"
 LP_SKIP = {p for p in os.environ.get("RUSTMODE_LP_SKIP", "").replace(",", " ").split() if p}
+# libprocessing caches that also get a zip of their own, though RustMode.zip has them
+LP_ZIP = {p for p in os.environ.get("RUSTMODE_LP_ZIP", "").replace(",", " ").split() if p}
 
 _spec = importlib.util.spec_from_file_location("build_cache", ROOT / "scripts" / "build-cache.py")
 bc = importlib.util.module_from_spec(_spec)
@@ -206,7 +208,7 @@ def make_zip(version):
         print(f"  {plat}: {', '.join(have) if have else 'no cache (sketches build with cargo the first time)'}")
     # the libprocessing caches left out go up on their own, for the IDE to
     # download (EngineDownload.java) or to unzip by hand into the modes folder
-    for plat in sorted(LP_SKIP):
+    for plat in sorted(LP_SKIP | LP_ZIP):
         if (plat, "libprocessing") in good:
             lp_zip(plat)
     # GitHub takes release files up to 2 GiB

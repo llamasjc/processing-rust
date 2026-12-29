@@ -141,7 +141,11 @@ OUT=$OBJ/$LIB_NAME
 
 case $TARGET_OS in
   linux) strip --strip-unneeded "$OUT" ;;
-  macos) strip -x "$OUT" ;;
+  macos)
+    strip -x "$OUT"
+    # Apple Silicon refuses code without a signature; the linker makes one
+    # (no certificate needed), so this only steps in if strip broke it
+    if [ "$ARCH" = aarch64 ]; then codesign --verify "$OUT" 2>/dev/null || codesign --force --sign - "$OUT"; fi ;;
 esac
 
 # ── sanity checks ──────────────────────────────────────────────────────────

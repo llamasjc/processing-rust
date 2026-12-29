@@ -66,8 +66,10 @@ final class EngineDownload {
       download(mode, url);
       return new File(mode.getFolder(), "cache/" + platform + "/libprocessing/cache.json").isFile();
     } catch (Exception e) {
-      mode.statusMessage("Couldn't download the libprocessing engine (" + e.getMessage()
-        + "). Building it here instead.");
+      mode.statusMessage("HTTP 404".equals(e.getMessage())
+        ? "This release has no ready-made libprocessing engine for " + platform
+          + " yet. Building it here instead; the first time takes a while."
+        : "Couldn't download the libprocessing engine (" + e.getMessage() + "). Building it here instead.");
       declined = true;
       return false;
     }
