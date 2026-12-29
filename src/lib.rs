@@ -21,13 +21,16 @@ use std::sync::{atomic::{AtomicU32, Ordering}, OnceLock};
 static CANVAS_W: AtomicU32 = AtomicU32::new(100);
 static CANVAS_H: AtomicU32 = AtomicU32::new(100);
 
+/// What a window shows until the sketch calls background(): Processing's gray 204.
+const CANVAS_GRAY: u32 = 0xFF_CC_CC_CC;
+
 // Pixel buffer: 0xRRGGBB packed as u32 (minifb native format)
 static PIXEL_BUF: OnceLock<parking_lot::Mutex<Vec<u32>>> = OnceLock::new();
 fn pixel_buf() -> &'static parking_lot::Mutex<Vec<u32>> {
     PIXEL_BUF.get_or_init(|| {
         let w = CANVAS_W.load(Ordering::Relaxed) as usize;
         let h = CANVAS_H.load(Ordering::Relaxed) as usize;
-        parking_lot::Mutex::new(vec![0xFF_20_20_20u32; w * h])
+        parking_lot::Mutex::new(vec![CANVAS_GRAY; w * h])
     })
 }
 
@@ -40,7 +43,7 @@ fn resize_canvas(w: u32, h: u32) {
     CANVAS_W.store(w, Ordering::Relaxed);
     CANVAS_H.store(h, Ordering::Relaxed);
     let mut buf = pixel_buf().lock();
-    buf.resize(w as usize * h as usize, 0xFF_20_20_20u32);
+    buf.resize(w as usize * h as usize, CANVAS_GRAY);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1413,7 +1416,7 @@ mod render {
         with_style_mut(|s| s.stroke_weight = if w > 0.0 { w.min(4096.0) } else { 1.0 });
     }
 
-    fn canvas_dims() -> (usize, usize) {
+    pub(crate) fn canvas_dims() -> (usize, usize) {
         (CANVAS_W.load(Ordering::Relaxed) as usize, CANVAS_H.load(Ordering::Relaxed) as usize)
     }
 
@@ -2685,7 +2688,9 @@ mod render {
         /// which child of the top group it belongs to, for getChild(i)
         top: usize,
     }
-    struct SvgShape { x: f32, y: f32, w: f32, h: f32, items: Vec<SvgItem>, own_style: bool, mesh: Option<ObjMesh>, children: usize }
+    struct SvgShape { x: f32, y: f32, w: f32, h: f32, items: Vec<SvgItem>, own_style: bool, mesh: Option<ObjMesh>, children: usize,
+        /// what getChild() has given out: the same child again for the same name or number
+        given: Vec<(Option<String>, usize, u64)> }
     /// A model from an OBJ file: one corner per face corner, in groups by material.
     struct ObjMesh { verts: Vec<[f32; 3]>, uvs: Vec<(f32, f32)>, groups: Vec<ObjGroup> }
     struct ObjGroup { tris: Vec<[usize; 3]>, color: Option<Color>, tex: Option<u64> }
@@ -2725,25 +2730,39 @@ mod render {
     pub fn shape_child(id: u64, name: Option<&str>, index: usize) -> u64 {
         let mut all = shapes().lock();
         let Some(s) = all.get((id as usize).wrapping_sub(1)) else { return 0 };
+        let index = if name.is_some() { 0 } else { index };
+        if let Some((.., child)) = s.given.iter().find(|(n, i, _)| n.as_deref() == name && *i == index) { return *child; }
         let items: Vec<SvgItem> = s.items.iter().filter(|it| match name {
             Some(n) => it.ids.iter().any(|i| i == n),
             None => it.top == index,
         }).cloned().collect();
         if items.is_empty() || all.len() >= MAX_SHAPES { return 0; }
-        let child = SvgShape { x: s.x, y: s.y, w: s.w, h: s.h, items, own_style: s.own_style, mesh: None, children: 0 };
+        let child = SvgShape { x: s.x, y: s.y, w: s.w, h: s.h, items, own_style: s.own_style, mesh: None, children: 0, given: Vec::new() };
         all.push(child);
-        all.len() as u64
+        let new = all.len() as u64;
+        all[id as usize - 1].given.push((name.map(str::to_string), index, new));
+        new
     }
     /// getChildCount(): the children of the top group of an SVG.
     pub fn shape_child_count(id: u64) -> usize {
         shapes().lock().get((id as usize).wrapping_sub(1)).map(|s| s.children).unwrap_or(0)
     }
-    /// The points of the shape's outlines, in order (curves as the short
-    /// segments they are drawn with), for getVertexCount() / getVertex(i).
-    pub fn shape_points(id: u64) -> Vec<(f32, f32)> {
+    /// getVertexCount(): the points of the shape's outlines (curves as the
+    /// short segments they are drawn with).
+    pub fn shape_point_count(id: u64) -> usize {
         shapes().lock().get((id as usize).wrapping_sub(1))
-            .map(|s| s.items.iter().flat_map(|it| it.contours.iter().flat_map(|c| c.0.iter().copied())).collect())
-            .unwrap_or_default()
+            .map(|s| s.items.iter().flat_map(|it| &it.contours).map(|c| c.0.len()).sum())
+            .unwrap_or(0)
+    }
+    /// getVertex(i): one of them, in order. Skips whole outlines, so going
+    /// through every point of a big drawing each frame is fine.
+    pub fn shape_point(id: u64, mut i: usize) -> Option<(f32, f32)> {
+        let all = shapes().lock();
+        for c in all.get((id as usize).wrapping_sub(1))?.items.iter().flat_map(|it| &it.contours) {
+            if let Some(p) = c.0.get(i) { return Some(*p); }
+            i -= c.0.len();
+        }
+        None
     }
 
     pub fn shape_size(id: u64) -> (f32, f32) {
@@ -2911,7 +2930,7 @@ mod render {
         if mesh.groups.is_empty() { return Err("no faces in the file".into()); }
         let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
         for v in &mesh.verts { for k in 0..3 { lo[k] = lo[k].min(v[k]); hi[k] = hi[k].max(v[k]); } }
-        Ok(SvgShape { x: lo[0], y: lo[1], w: hi[0] - lo[0], h: hi[1] - lo[1], items: Vec::new(), own_style: true, mesh: Some(mesh), children: 0 })
+        Ok(SvgShape { x: lo[0], y: lo[1], w: hi[0] - lo[0], h: hi[1] - lo[1], items: Vec::new(), own_style: true, mesh: Some(mesh), children: 0, given: Vec::new() })
     }
 
     /// Draws an OBJ model at (x, y), scaled to fit (w, h) when given.
@@ -2956,7 +2975,7 @@ mod render {
     }
 
     fn parse_svg(text: &str) -> Result<SvgShape, String> {
-        let mut shape = SvgShape { x: 0.0, y: 0.0, w: 0.0, h: 0.0, items: Vec::new(), own_style: true, mesh: None, children: 0 };
+        let mut shape = SvgShape { x: 0.0, y: 0.0, w: 0.0, h: 0.0, items: Vec::new(), own_style: true, mesh: None, children: 0, given: Vec::new() };
         // the ids of the open elements, and which top-level child is open
         let mut ids: Vec<Option<String>> = vec![None];
         let mut top = 0usize;
@@ -3758,7 +3777,7 @@ mod glfw {
         pub fn title(mut self, t: &str) -> Self { self.title = t.to_owned(); self }
 
         pub fn start<F>(self, mut cb: F) where F: FnMut(Event, &FrameContext) {
-            use minifb::{Window, WindowOptions, Key, MouseMode, MouseButton};
+            use minifb::{Window, WindowOptions, Key, MouseMode};
 
             // Set by the IDE that started this sketch.
             // PROCESSING_WATCH_STDIN: the IDE keeps our stdin open and never
@@ -3827,8 +3846,10 @@ mod glfw {
             };
             let mut screen_canvas = (0usize, 0usize);   // canvas size the background was laid out for
 
-            let mut target_fps = fps();
-            window.set_target_fps(target_fps as usize);
+            // The loop below keeps the time itself: minifb only takes whole
+            // frames per second and falls a little behind on every one.
+            window.set_target_fps(0);
+            let mut next_frame = Instant::now();
 
             // Every key transition, in order, as the OS reports it. Polling
             // the key state once a frame instead loses a quick tap whenever
@@ -3850,6 +3871,9 @@ mod glfw {
             let mut frame_count: u64 = 0;
             let mut last_frame = Instant::now();
             let mut last_mouse_pressed = false;
+            let mut clicks: Vec<MouseNow> = Vec::new();   // button changes since the last frame
+            let mut seen = MouseNow::default();           // the buttons as last looked at
+            let mut scrolled = 0.0f32;
             let mut watch = crate::WinWatch::default();
             let mut last_mouse_x = 0.0f32;
             let mut last_mouse_y = 0.0f32;
@@ -3865,16 +3889,11 @@ mod glfw {
                         let opts = WindowOptions { resize: RESIZABLE.load(Ordering::Relaxed), ..WindowOptions::default() };
                         if let Ok(mut nwin) = Window::new(&title, nw as usize, nh as usize, opts) {
                             nwin.set_position(pos.0, pos.1);
-                            nwin.set_target_fps(target_fps as usize);
+                            nwin.set_target_fps(0);
                             nwin.set_input_callback(Box::new(KeyTap(key_events.clone())));
                             window = nwin;
                         }
                     }
-                }
-                // frameRate() can be called at any time, not just in setup()
-                if fps() != target_fps {
-                    target_fps = fps();
-                    window.set_target_fps(target_fps as usize);
                 }
                 let cur_w = window.get_size().0;
                 let cur_h = window.get_size().1;
@@ -3886,25 +3905,9 @@ mod glfw {
                     resize_canvas(cur_w as u32, cur_h as u32);
                 }
 
-                let (mut mx, mut my) = window.get_mouse_pos(MouseMode::Clamp)
-                    .map(|(x,y)| (x, y))
-                    .unwrap_or((0.0, 0.0));
-                if let Some((pw, ph, _, _)) = present {
-                    // the sketch sits in the middle of the screen
-                    let cw = CANVAS_W.load(Ordering::Relaxed) as f32;
-                    let ch = CANVAS_H.load(Ordering::Relaxed) as f32;
-                    mx = (mx - ((pw as f32 - cw) / 2.0).floor()).clamp(0.0, (cw - 1.0).max(0.0));
-                    my = (my - ((ph as f32 - ch) / 2.0).floor()).clamp(0.0, (ch - 1.0).max(0.0));
-                }
-
-                let (bl, br, bm) = (window.get_mouse_down(MouseButton::Left),
-                                    window.get_mouse_down(MouseButton::Right),
-                                    window.get_mouse_down(MouseButton::Middle));
-                let mouse_pressed = bl || br || bm;
-                if mouse_pressed {
-                    // Processing codes: LEFT 37, RIGHT 39, CENTER 3
-                    MOUSE_BUTTON.store(if bl { 37 } else if br { 39 } else { 3 }, Ordering::Relaxed);
-                }
+                let now = mouse_now(&window, present);
+                let MouseNow { x: mx, y: my, .. } = now;
+                let mouse_pressed = now.pressed();
                 // a picture cursor is drawn into the frame, over the hidden system one
                 let cursor_pic = if CURSOR_VISIBLE.load(Ordering::Relaxed) { cursor_picture(true).1 } else { None };
                 window.set_cursor_visibility(CURSOR_VISIBLE.load(Ordering::Relaxed) && cursor_pic.is_none());
@@ -3933,23 +3936,36 @@ mod glfw {
                     cb(Event::Window(w), &ctx);
                 }
 
-                // Mouse events
-                if mouse_pressed && !last_mouse_pressed {
-                    cb(Event::MousePressed, &ctx);
-                } else if !mouse_pressed && last_mouse_pressed {
-                    cb(Event::MouseReleased, &ctx);
-                }
-                if (mx - last_mouse_x).abs() > 0.5 || (my - last_mouse_y).abs() > 0.5 {
-                    if mouse_pressed {
-                        cb(Event::MouseDragged, &ctx);
-                    } else {
-                        cb(Event::MouseMoved, &ctx);
+                // Mouse events: every press and release since the last frame,
+                // each where it happened, then where the mouse is now. The
+                // mouse gets somewhere (moved or dragged) before it changes
+                // state there.
+                clicks.push(now);
+                for m in clicks.drain(..) {
+                    let pressed = m.pressed();
+                    ctx.mouse_x = m.x; ctx.mouse_y = m.y;
+                    ctx.mouse_pressed = last_mouse_pressed;
+                    if (m.x - last_mouse_x).abs() > 0.5 || (m.y - last_mouse_y).abs() > 0.5 {
+                        cb(if last_mouse_pressed { Event::MouseDragged } else { Event::MouseMoved }, &ctx);
+                        last_mouse_x = m.x;
+                        last_mouse_y = m.y;
                     }
+                    if pressed {
+                        // Processing codes: LEFT 37, RIGHT 39, CENTER 3
+                        MOUSE_BUTTON.store(if m.left { 37 } else if m.right { 39 } else { 3 }, Ordering::Relaxed);
+                    }
+                    ctx.mouse_pressed = pressed;
+                    if pressed && !last_mouse_pressed {
+                        cb(Event::MousePressed, &ctx);
+                    } else if !pressed && last_mouse_pressed {
+                        cb(Event::MouseReleased, &ctx);
+                    }
+                    last_mouse_pressed = pressed;
                 }
 
                 // Scroll (approximated via key)
-                if let Some(scroll) = window.get_scroll_wheel() {
-                    cb(Event::MouseWheel(scroll.1), &ctx);
+                if scrolled != 0.0 {
+                    cb(Event::MouseWheel(std::mem::take(&mut scrolled)), &ctx);
                 }
 
                 // Key events, one per real press and release
@@ -4059,10 +4075,48 @@ mod glfw {
                     drop(buf);
                 }
 
-                last_mouse_pressed = mouse_pressed;
-                last_mouse_x = mx;
-                last_mouse_y = my;
+                // Wait for the next frame, still listening: a click that
+                // starts and ends between two frames counts too, and Escape
+                // works at once however low the frame rate is.
+                let rate = if looping() { fps() } else { fps().max(60.0) };   // noLoop(): only events to wait for
+                next_frame += std::time::Duration::from_secs_f32(1.0 / rate.clamp(0.001, 10_000.0));
+                let now = Instant::now();
+                if next_frame < now { next_frame = now; }   // a slow frame isn't made up for
+                loop {
+                    let m = mouse_now(&window, present);
+                    if !m.same_buttons(clicks.last().unwrap_or(&seen)) { clicks.push(m); }
+                    if let Some((_, dy)) = window.get_scroll_wheel() { scrolled += dy; }
+                    let left = next_frame.saturating_duration_since(Instant::now());
+                    if left.is_zero() || !window.is_open() || window.is_key_down(Key::Escape) { break; }
+                    std::thread::sleep(left.min(std::time::Duration::from_millis(4)));
+                    window.update();
+                }
+                seen = clicks.last().copied().unwrap_or(seen);
             }
+        }
+    }
+
+    /// The mouse at one moment, in canvas coordinates.
+    #[derive(Clone, Copy, Default)]
+    struct MouseNow { x: f32, y: f32, left: bool, right: bool, middle: bool }
+    impl MouseNow {
+        fn pressed(&self) -> bool { self.left || self.right || self.middle }
+        fn same_buttons(&self, o: &MouseNow) -> bool { (self.left, self.right, self.middle) == (o.left, o.right, o.middle) }
+    }
+    fn mouse_now(window: &minifb::Window, present: Option<(usize, usize, isize, isize)>) -> MouseNow {
+        let (mut x, mut y) = window.get_mouse_pos(minifb::MouseMode::Clamp).unwrap_or((0.0, 0.0));
+        if let Some((pw, ph, _, _)) = present {
+            // the sketch sits in the middle of the screen
+            let cw = CANVAS_W.load(Ordering::Relaxed) as f32;
+            let ch = CANVAS_H.load(Ordering::Relaxed) as f32;
+            x = (x - ((pw as f32 - cw) / 2.0).floor()).clamp(0.0, (cw - 1.0).max(0.0));
+            y = (y - ((ph as f32 - ch) / 2.0).floor()).clamp(0.0, (ch - 1.0).max(0.0));
+        }
+        MouseNow {
+            x, y,
+            left: window.get_mouse_down(minifb::MouseButton::Left),
+            right: window.get_mouse_down(minifb::MouseButton::Right),
+            middle: window.get_mouse_down(minifb::MouseButton::Middle),
         }
     }
 
@@ -4243,6 +4297,8 @@ pub use core::{Color, PVector};
 #[derive(Debug)]
 struct Globals {
     mouse_x: f32, mouse_y: f32, pmouse_x: f32, pmouse_y: f32,
+    /// the mouse at the last draw() and at the last event: pmouseX is one or the other
+    draw_mouse: (f32, f32), event_mouse: (f32, f32),
     width: f32, height: f32, frame_count: u64,
     mouse_pressed: bool,
     // `key` persists — it holds the last pressed character, exactly like Processing.
@@ -4254,6 +4310,7 @@ impl Default for Globals {
     fn default() -> Self {
         Self {
             mouse_x: 0.0, mouse_y: 0.0, pmouse_x: 0.0, pmouse_y: 0.0,
+            draw_mouse: (0.0, 0.0), event_mouse: (0.0, 0.0),
             width: 0.0, height: 0.0, frame_count: 0,
             mouse_pressed: false,
             key: '\0', key_code: 0, key_pressed: false,
@@ -4268,11 +4325,19 @@ fn globals() -> &'static RwLock<Globals> {
 }
 
 #[cfg(not(feature = "wasm"))]
-fn sync_globals(ctx: &glfw::FrameContext) {
+use glfw::FrameContext;
+#[cfg(feature = "wasm")]
+use wasm::FrameContext;
+
+/// Before draw() or an event function. Like in Processing, pmouseX in draw()
+/// is where the mouse was in the draw() before, and in an event function
+/// where it was at the event before.
+fn sync_globals(ctx: &FrameContext, drawing: bool) {
     let mut g = globals().write();
-    g.pmouse_x = g.mouse_x; g.pmouse_y = g.mouse_y;
-    g.mouse_x     = ctx.mouse_x();
-    g.mouse_y     = ctx.mouse_y();
+    let at = (ctx.mouse_x(), ctx.mouse_y());
+    let before = std::mem::replace(if drawing { &mut g.draw_mouse } else { &mut g.event_mouse }, at);
+    (g.pmouse_x, g.pmouse_y) = before;
+    (g.mouse_x, g.mouse_y) = at;
     g.width       = ctx.width() as f32;
     g.height      = ctx.height() as f32;
     g.frame_count = ctx.frame_count();
@@ -4366,7 +4431,27 @@ pub fn frame_rate(fps: f32) {
 
 // ──────────────────────────── Background / color ─────────────────────────────
 
-pub fn background(v: impl Paint) { let c = v.paint(); record::background(c); render::background_color(c); }
+/// background(gray), background(color), or background(img) with a picture the
+/// size of the window.
+pub fn background(v: impl Paint) {
+    if let Some(id) = v.image() { return background_image(id); }
+    let c = v.paint(); record::background(c); render::background_color(c);
+}
+fn background_image(id: u64) {
+    let (cw, ch) = render::canvas_dims();
+    let (w, h) = render::image_size(id);
+    if (w as usize, h as usize) != (cw as usize, ch as usize) {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| eprintln!("background: the image is {}x{}, it must be the size of the sketch, {}x{}", w, h, cw, ch));
+        return;
+    }
+    let black = Color::from_rgb(0.0, 0.0, 0.0);
+    record::background(black);
+    render::background_color(black);   // starts the frame over, depth included
+    record::image(id, 0.0, 0.0, w, h);
+    let px: Vec<u32> = render::image_pixels(id).into_iter().map(|c| c.to_argb() | 0xFF00_0000).collect();
+    render::write_pixels(&px);
+}
 pub fn background_rgb(r: impl Num, g: impl Num, b: impl Num)            { let r = r.f(); let g = g.f(); let b = b.f(); render::background_color(cm(r, g, b, None)); }
 pub fn background_rgba(r: impl Num, g: impl Num, b: impl Num, a: impl Num)   { let r = r.f(); let g = g.f(); let b = b.f(); let a = a.f(); render::background_color(cm(r, g, b, Some(a))); }
 pub fn background_color(c: Color)                         { render::background_color(c); }
@@ -4994,9 +5079,9 @@ pub trait LoadedShapeExt {
 impl LoadedShapeExt for u64 {
     fn get_child(&self, key: impl ChildKey) -> u64 { key.pick(*self) }
     fn get_child_count(&self) -> usize { render::shape_child_count(*self) }
-    fn get_vertex_count(&self) -> usize { render::shape_points(*self).len() }
+    fn get_vertex_count(&self) -> usize { render::shape_point_count(*self) }
     fn get_vertex(&self, i: impl Num) -> PVector {
-        let (x, y) = render::shape_points(*self).get(i.f() as usize).copied().unwrap_or((0.0, 0.0));
+        let (x, y) = render::shape_point(*self, i.f() as usize).unwrap_or((0.0, 0.0));
         PVector::new(x, y)
     }
     fn disable_style(&self) { shape_disable_style(*self) }
@@ -5496,27 +5581,27 @@ impl<S: 'static> App<S> {
                     Event::Setup         => { (self.setup_fn)(&mut self.state); }
                     Event::Draw          => {
                         render::begin_draw();
-                        sync_globals(ctx);
+                        sync_globals(ctx, true);
                         (self.draw_fn)(&mut self.state);
                         render::end_draw();
                         render::present();
                     }
                     // Sync globals before every event callback so mouseX()/mouseY()/key()
                     // reflect the position and key that triggered this specific event.
-                    Event::MousePressed  => { sync_globals(ctx); click_pressed(); if let Some(f) = self.mouse_pressed_fn  { f(&mut self.state); } }
-                    Event::MouseReleased => { sync_globals(ctx); if let Some(f) = self.mouse_released_fn { f(&mut self.state); }
+                    Event::MousePressed  => { sync_globals(ctx, false); click_pressed(); if let Some(f) = self.mouse_pressed_fn  { f(&mut self.state); } }
+                    Event::MouseReleased => { sync_globals(ctx, false); if let Some(f) = self.mouse_released_fn { f(&mut self.state); }
                                               if click_released() { if let Some(f) = self.mouse_clicked_fn { f(&mut self.state); } } }
-                    Event::MouseMoved    => { sync_globals(ctx); if let Some(f) = self.mouse_moved_fn    { f(&mut self.state); } }
-                    Event::MouseDragged  => { sync_globals(ctx); click_dragged(); if let Some(f) = self.mouse_dragged_fn  { f(&mut self.state); } }
+                    Event::MouseMoved    => { sync_globals(ctx, false); if let Some(f) = self.mouse_moved_fn    { f(&mut self.state); } }
+                    Event::MouseDragged  => { sync_globals(ctx, false); click_dragged(); if let Some(f) = self.mouse_dragged_fn  { f(&mut self.state); } }
                     Event::MouseWheel(d) => {
-                        sync_globals(ctx);
+                        sync_globals(ctx, false);
                         __set_wheel_delta(d);
                         if let Some(f) = self.mouse_wheel_fn { f(&mut self.state, d); }
                     }
-                    Event::KeyPressed    => { sync_globals(ctx); if let Some(f) = self.key_pressed_fn    { f(&mut self.state); } }
-                    Event::KeyReleased   => { sync_globals(ctx); if let Some(f) = self.key_released_fn   { f(&mut self.state); } }
-                    Event::KeyTyped      => { sync_globals(ctx); if let Some(f) = self.key_typed_fn      { f(&mut self.state); } }
-                    Event::Window(w)     => { sync_globals(ctx); self.win_fns.call(w, &mut self.state); }
+                    Event::KeyPressed    => { sync_globals(ctx, false); if let Some(f) = self.key_pressed_fn    { f(&mut self.state); } }
+                    Event::KeyReleased   => { sync_globals(ctx, false); if let Some(f) = self.key_released_fn   { f(&mut self.state); } }
+                    Event::KeyTyped      => { sync_globals(ctx, false); if let Some(f) = self.key_typed_fn      { f(&mut self.state); } }
+                    Event::Window(w)     => { sync_globals(ctx, false); self.win_fns.call(w, &mut self.state); }
                 }
                 // whatever just ran, the canvas is the target again
                 render::end_draw();
@@ -5542,21 +5627,12 @@ impl<S: 'static> App<S> {
 
             runner.start(move |event, ctx| {
                 use wasm::Event;
+                // before an event function too, or it sees the mouse and key of the last frame
+                if !matches!(event, Event::Draw) { sync_globals(ctx, false); }
                 match event {
                     Event::Draw => {
                         render::begin_draw();
-                        {
-                            let mut g = globals().write();
-                            g.pmouse_x = g.mouse_x; g.pmouse_y = g.mouse_y;
-                            g.mouse_x  = ctx.mouse_x(); g.mouse_y = ctx.mouse_y();
-                            g.width    = ctx.width() as f32; g.height = ctx.height() as f32;
-                            g.frame_count = ctx.frame_count();
-                            g.mouse_pressed = ctx.mouse_pressed();
-                            if let Some(k) = ctx.key() { g.key = k; }
-                            if ctx.key_code() != 0 { g.key_code = ctx.key_code(); }
-                            g.key_pressed = ctx.key_pressed();
-                            g.millis   = ctx.millis(); g.focused = ctx.focused();
-                        }
+                        sync_globals(ctx, true);
                         draw_fn(&mut state);
                         render::end_draw();
                         render::present();
@@ -5722,16 +5798,29 @@ pub use lists::{IntList, FloatList, StringList, IntDict, FloatDict, StringDict, 
 #[inline] pub fn saveTable(t: &Table, path: &str) -> bool { save_table(t, path) }
 
 /// Any number type works where the API wants a number: 3, 3.0, x as usize...
-pub trait Num: Copy { fn f(self) -> f32; }
+pub trait Num: Copy {
+    fn f(self) -> f32;
+    /// The image this is the id of, if it is one (they are u64, from IMAGE_BASE up).
+    #[doc(hidden)] #[inline] fn __image(self) -> Option<u64> { None }
+}
 macro_rules! num_impl { ($($t:ty),*) => { $(impl Num for $t { #[inline] fn f(self) -> f32 { self as f32 } })* } }
-num_impl!(f32, f64, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize);
+num_impl!(f32, f64, i8, i16, i32, i64, isize, u8, u16, u32, usize);
+impl Num for u64 {
+    #[inline] fn f(self) -> f32 { self as f32 }
+    #[inline] fn __image(self) -> Option<u64> {
+        (self >= render::IMAGE_BASE && render::image_size(self).0 > 0.0).then_some(self)
+    }
+}
 /// fill(), stroke() and background() take a gray level or a Color.
 pub trait Paint {
     fn paint(self) -> Color;
     /// The same with an alpha in the color mode's range: fill(c, 128), fill(200, 128).
     fn paint_alpha(self, a: f32) -> Color;
+    /// For background(img).
+    #[doc(hidden)] fn image(&self) -> Option<u64> { None }
 }
 impl<T: Num> Paint for T {
+    fn image(&self) -> Option<u64> { self.__image() }
     fn paint(self) -> Color { cm_gray(self.f(), None) }
     fn paint_alpha(self, a: f32) -> Color { cm_gray(self.f(), Some(a)) }
 }

@@ -351,22 +351,23 @@ pub fn lights() {
 }
 pub fn no_lights() {
     lp_route! { crate::lp::no_lights(); return; } S.with(|s| s.borrow_mut().lights.clear()); }
-fn c255(r: f32, g: f32, b: f32) -> [f32; 3] { [r / 255.0, g / 255.0, b / 255.0] }
+/// A light's or material's color, in the range (and model) set with color_mode.
+fn light_color(r: f32, g: f32, b: f32) -> [f32; 3] { let c = crate::cm(r, g, b, None); [c.r, c.g, c.b] }
 pub fn ambient_light(r: impl Num, g: impl Num, b: impl Num) {
-    let c = c255(r.f(), g.f(), b.f());
+    let c = light_color(r.f(), g.f(), b.f());
     lp_route! { crate::lp::add_light(crate::lp::LightSpec::Ambient(c)); return; }
     S.with(|s| s.borrow_mut().lights.push(Ambient(c)));
 }
 /// directional_light(r, g, b, nx, ny, nz): light traveling in direction (nx, ny, nz).
 pub fn directional_light(r: impl Num, g: impl Num, b: impl Num, nx: impl Num, ny: impl Num, nz: impl Num) {
-    let c = c255(r.f(), g.f(), b.f());
+    let c = light_color(r.f(), g.f(), b.f());
     let d = norm([nx.f(), ny.f(), nz.f()]);
     lp_route! { crate::lp::add_light(crate::lp::LightSpec::Directional(c, d)); return; }
     S.with(|s| { let mut s = s.borrow_mut(); let spec = s.light_spec; s.lights.push(Light { spec, ..Directional(c, d) }); });
 }
 /// point_light(r, g, b, x, y, z): a light at a point, shining every way.
 pub fn point_light(r: impl Num, g: impl Num, b: impl Num, x: impl Num, y: impl Num, z: impl Num) {
-    let c = c255(r.f(), g.f(), b.f());
+    let c = light_color(r.f(), g.f(), b.f());
     let p = [x.f(), y.f(), z.f()];
     // the position goes through the current matrix, like Processing
     let (m, ..) = matrices();
@@ -380,7 +381,7 @@ pub fn point_light(r: impl Num, g: impl Num, b: impl Num, x: impl Num, y: impl N
 #[allow(clippy::too_many_arguments)]
 pub fn spot_light(r: impl Num, g: impl Num, b: impl Num, x: impl Num, y: impl Num, z: impl Num,
                   nx: impl Num, ny: impl Num, nz: impl Num, angle: impl Num, concentration: impl Num) {
-    let c = c255(r.f(), g.f(), b.f());
+    let c = light_color(r.f(), g.f(), b.f());
     let (m, ..) = matrices();
     let w = apply(&m, [x.f(), y.f(), z.f()]);
     let pos = [w[0], w[1], w[2]];
@@ -399,21 +400,21 @@ pub fn light_falloff(constant: impl Num, linear: impl Num, quadratic: impl Num) 
 }
 /// light_specular(r, g, b): the shine color of lights made after it.
 pub fn light_specular(r: impl Num, g: impl Num, b: impl Num) {
-    let c = c255(r.f(), g.f(), b.f());
+    let c = light_color(r.f(), g.f(), b.f());
     S.with(|s| s.borrow_mut().light_spec = c);
 }
 fn material_mut(f: impl FnOnce(&mut Material)) { S.with(|s| f(&mut s.borrow_mut().material)); }
 /// ambient(r, g, b): how the shape takes ambient light (by default, like its fill).
-pub fn ambient(r: impl Num, g: impl Num, b: impl Num) { let c = c255(r.f(), g.f(), b.f()); material_mut(|m| m.ambient = Some(c)); }
+pub fn ambient(r: impl Num, g: impl Num, b: impl Num) { let c = light_color(r.f(), g.f(), b.f()); material_mut(|m| m.ambient = Some(c)); }
 /// specular(r, g, b): the color of the shine on the shape.
 pub fn specular(r: impl Num, g: impl Num, b: impl Num) {
-    let c = c255(r.f(), g.f(), b.f());
+    let c = light_color(r.f(), g.f(), b.f());
     lp_route! { crate::lp::material_specular(c); }
     material_mut(|m| m.specular = c);
 }
 /// emissive(r, g, b): light the shape gives off itself.
 pub fn emissive(r: impl Num, g: impl Num, b: impl Num) {
-    let c = c255(r.f(), g.f(), b.f());
+    let c = light_color(r.f(), g.f(), b.f());
     lp_route! { crate::lp::material_emissive(c); }
     material_mut(|m| m.emissive = c);
 }
@@ -438,10 +439,14 @@ fn shade(base: Color, normal: [f32; 3], center: [f32; 3], eye: [f32; 3], lights:
 /// (times the ambient material), diffuse part (times the fill) and shine
 /// (times the specular material), faded with distance and by a spot's cone.
 fn shade_with(base: Color, normal: [f32; 3], center: [f32; 3], eye: [f32; 3], lights: &[Light], mat: &Material) -> Color {
-    if lights.is_empty() { return base; }
     // two-sided: the normal faces whoever is looking
+    let n = if dot(normal, sub(eye, center)) < 0.0 { [-normal[0], -normal[1], -normal[2]] } else { normal };
+    shade_at(base, n, center, eye, lights, mat)
+}
+/// The same at one point of a surface whose normal already faces the viewer.
+fn shade_at(base: Color, n: [f32; 3], center: [f32; 3], eye: [f32; 3], lights: &[Light], mat: &Material) -> Color {
+    if lights.is_empty() { return base; }
     let to_eye = norm(sub(eye, center));
-    let n = if dot(normal, to_eye) < 0.0 { [-normal[0], -normal[1], -normal[2]] } else { normal };
     let fill = [base.r, base.g, base.b];
     let amb = mat.ambient.unwrap_or(fill);
     let mut out = mat.emissive;
@@ -466,6 +471,48 @@ fn shade_with(base: Color, normal: [f32; 3], center: [f32; 3], eye: [f32; 3], li
     Color::from_rgba(out[0].min(1.0), out[1].min(1.0), out[2].min(1.0), base.a)
 }
 
+/// The light on a triangle: a color for each corner, blended in between, as
+/// Processing does it. With a spot light every pixel is lit for itself, or a
+/// cone that falls between the corners would not show at all.
+enum Lit<'a> {
+    Corners([Color; 3]),
+    Pixels { base: Color, p: [[f32; 3]; 3], n: [[f32; 3]; 3], eye: [f32; 3], lights: &'a [Light], mat: &'a Material },
+}
+impl Lit<'_> {
+    fn at(&self, k0: f32, k1: f32, k2: f32) -> Color {
+        match self {
+            Lit::Corners(c) => mix3(c, k0, k1, k2),
+            Lit::Pixels { base, p, n, eye, lights, mat } => {
+                let m = |v: &[[f32; 3]; 3]| -> [f32; 3] { std::array::from_fn(|i| k0 * v[0][i] + k1 * v[1][i] + k2 * v[2][i]) };
+                shade_at(*base, norm(m(n)), m(p), *eye, lights, mat)
+            }
+        }
+    }
+}
+/// Lights a triangle: flat, with its own normal, or round, with the normal of
+/// each corner (`normals`, in space).
+fn light_tri<'a>(base: Color, t: &[usize; 3], world: &[[f32; 3]], normals: Option<&[[f32; 3]]>,
+                 eye: [f32; 3], lights: &'a [Light], mat: &'a Material) -> Lit<'a> {
+    if lights.is_empty() { return Lit::Corners([base; 3]); }
+    let p = [world[t[0]], world[t[1]], world[t[2]]];
+    let face = norm(cross(sub(p[1], p[0]), sub(p[2], p[0])));
+    let mid = [(p[0][0] + p[1][0] + p[2][0]) / 3.0, (p[0][1] + p[1][1] + p[2][1]) / 3.0, (p[0][2] + p[1][2] + p[2][2]) / 3.0];
+    // two-sided: the side that faces the viewer is lit
+    let face = if dot(face, sub(eye, mid)) < 0.0 { [-face[0], -face[1], -face[2]] } else { face };
+    let n: [[f32; 3]; 3] = std::array::from_fn(|i| match normals {
+        Some(ns) => { let n = ns[t[i]]; if dot(n, face) < 0.0 { [-n[0], -n[1], -n[2]] } else { n } }
+        None => face,
+    });
+    // (the small triangles of a sphere are fine, and faster, by their corners)
+    let small = (0..3).all(|i| { let e = sub(p[i], p[(i + 1) % 3]); dot(e, e) < 256.0 });
+    if !small && lights.iter().any(|l| matches!(l.kind, Kind::Spot { .. })) { return Lit::Pixels { base, p, n, eye, lights, mat }; }
+    Lit::Corners(std::array::from_fn(|i| shade_at(base, n[i], p[i], eye, lights, mat)))
+}
+fn mix3(c: &[Color; 3], k0: f32, k1: f32, k2: f32) -> Color {
+    let m = |a: f32, b: f32, c: f32| k0 * a + k1 * b + k2 * c;
+    Color::from_rgba(m(c[0].r, c[1].r, c[2].r), m(c[0].g, c[1].g, c[2].g), m(c[0].b, c[1].b, c[2].b), c[0].a)
+}
+
 // ── rasterizing ────────────────────────────────────────────────────────────
 #[derive(Clone, Copy)]
 struct SV { x: f32, y: f32, z: f32, iw: f32 } // screen x, y, depth (0 near .. 1 far), 1 / clip w
@@ -475,6 +522,65 @@ fn to_screen(clip: [f32; 4], w: f32, h: f32) -> Option<SV> {
     let (nx, ny, nz) = (clip[0] / clip[3], clip[1] / clip[3], clip[2] / clip[3]);
     if !(nx.is_finite() && ny.is_finite()) || !(-1.0..=1.0).contains(&nz) { return None; }
     Some(SV { x: (nx + 1.0) / 2.0 * w, y: (ny + 1.0) / 2.0 * h, z: nz * 0.5 + 0.5, iw: 1.0 / clip[3] })
+}
+
+/// The same for a point known to be in view (cutting at the near and far
+/// sides can leave it a hair outside).
+fn to_screen_cut(clip: [f32; 4], w: f32, h: f32) -> SV {
+    let cw = clip[3].max(1e-4);
+    SV { x: (clip[0] / cw + 1.0) / 2.0 * w, y: (clip[1] / cw + 1.0) / 2.0 * h, z: (clip[2] / cw).clamp(-1.0, 1.0) * 0.5 + 0.5, iw: 1.0 / cw }
+}
+/// How far inside a point is: in front of the camera, past the near side, before the far side.
+fn inside(c: &[f32; 4], side: usize) -> f32 {
+    match side { 0 => c[3] - 1e-3, 1 => c[2] + c[3], _ => c[3] - c[2] }
+}
+/// raster_tri_with() for corners straight from the camera: what sticks out of
+/// the near or far side is cut off there, and the rest is still drawn.
+fn raster_clip(c: [[f32; 4]; 3], see_through: bool, color: &dyn Fn(f32, f32, f32) -> Color) {
+    if c.iter().any(|p| p.iter().any(|v| !v.is_finite())) { return; }
+    let (w, h) = dims();
+    let (w, h) = (w as f32, h as f32);
+    if (0..3).all(|side| c.iter().all(|p| inside(p, side) >= 0.0)) {
+        return raster_tri_with(to_screen_cut(c[0], w, h), to_screen_cut(c[1], w, h), to_screen_cut(c[2], w, h), see_through, color);
+    }
+    // each corner with its weights in the whole triangle
+    let mut poly: Vec<([f32; 4], [f32; 3])> = vec![(c[0], [1.0, 0.0, 0.0]), (c[1], [0.0, 1.0, 0.0]), (c[2], [0.0, 0.0, 1.0])];
+    for side in 0..3 {
+        let mut cut = Vec::with_capacity(poly.len() + 1);
+        for i in 0..poly.len() {
+            let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
+            let (da, db) = (inside(&a.0, side), inside(&b.0, side));
+            if da >= 0.0 { cut.push(a); }
+            if (da >= 0.0) != (db >= 0.0) {
+                let t = da / (da - db);
+                cut.push((std::array::from_fn(|k| a.0[k] + (b.0[k] - a.0[k]) * t), std::array::from_fn(|k| a.1[k] + (b.1[k] - a.1[k]) * t)));
+            }
+        }
+        poly = cut;
+        if poly.len() < 3 { return; }
+    }
+    for i in 1..poly.len() - 1 {
+        let (a, b, c) = (poly[0], poly[i], poly[i + 1]);
+        raster_tri_with(to_screen_cut(a.0, w, h), to_screen_cut(b.0, w, h), to_screen_cut(c.0, w, h), see_through, &|k0, k1, k2| {
+            let k: [f32; 3] = std::array::from_fn(|j| k0 * a.1[j] + k1 * b.1[j] + k2 * c.1[j]);
+            color(k[0], k[1], k[2])
+        });
+    }
+}
+/// raster_line() the same way.
+fn raster_line_clip(mut a: [f32; 4], mut b: [f32; 4], col: Color, weight: f32) {
+    if a.iter().chain(&b).any(|v| !v.is_finite()) { return; }
+    for side in 0..3 {
+        let (da, db) = (inside(&a, side), inside(&b, side));
+        if da < 0.0 && db < 0.0 { return; }
+        if (da < 0.0) != (db < 0.0) {
+            let t = da / (da - db);
+            let m = std::array::from_fn(|k| a[k] + (b[k] - a[k]) * t);
+            if da < 0.0 { a = m } else { b = m }
+        }
+    }
+    let (w, h) = dims();
+    raster_line(to_screen_cut(a, w as f32, h as f32), to_screen_cut(b, w as f32, h as f32), col, weight);
 }
 
 fn with_depth<R>(f: impl FnOnce(&mut Vec<f32>, usize, usize) -> R) -> R {
@@ -508,10 +614,6 @@ thread_local! {
     /// The pixel raster_tri_with is coloring, for shaders that need it.
     static PIXEL: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
 }
-fn raster_tri(a: SV, b: SV, c: SV, col: Color) {
-    raster_tri_with(a, b, c, col.a < 0.999, &|_, _, _| col);
-}
-
 /// Fills a triangle, asking `color` for each pixel with the perspective
 /// correct weights of the three corners.
 fn raster_tri_with(a: SV, b: SV, c: SV, see_through: bool, color: &dyn Fn(f32, f32, f32) -> Color) {
@@ -575,16 +677,21 @@ fn raster_line(a: SV, b: SV, col: Color, weight: f32) {
 
 /// Fills and outlines triangles given in model space, with the current style.
 /// `edges` are pairs of vertex indexes to outline (None: every triangle edge).
-fn draw_mesh(verts: &[[f32; 3]], tris: &[[usize; 3]], edges: Option<&[[usize; 2]]>) {
+/// `normals`: one per corner for a round surface, lit smoothly.
+fn draw_mesh(verts: &[[f32; 3]], normals: Option<&[[f32; 3]]>, tris: &[[usize; 3]], edges: Option<&[[usize; 2]]>) {
     if let Some((vs, imgs)) = crate::shader::active_vertex() { return draw_mesh_vs(&vs, &imgs, verts, None, tris, edges); }
     let (m, view, proj, eye) = matrices();
     let (w, h) = dims();
-    let (wf, hf) = (w as f32, h as f32);
     let vp = mul(&proj, &view);
     let world: Vec<[f32; 3]> = verts.iter().map(|p| { let q = apply(&m, *p); [q[0], q[1], q[2]] }).collect();
-    let screen: Vec<Option<SV>> = world.iter().map(|p| to_screen(apply(&vp, *p), wf, hf)).collect();
+    let clip: Vec<[f32; 4]> = world.iter().map(|p| apply(&vp, *p)).collect();
     let (fill, stroke, weight) = crate::render::style_pub();
     let (lights, mat) = S.with(|s| { let s = s.borrow(); (s.lights.clone(), s.material) });
+    // normals turn with the shape, and stay square to it when it is stretched
+    let turned: Option<Vec<[f32; 3]>> = normals.filter(|_| !lights.is_empty()).map(|ns| {
+        let t = transpose(&invert(&m).unwrap_or(IDENT));
+        ns.iter().map(|n| norm([t[0] * n[0] + t[4] * n[1] + t[8] * n[2], t[1] * n[0] + t[5] * n[1] + t[9] * n[2], t[2] * n[0] + t[6] * n[1] + t[10] * n[2]])).collect()
+    });
     if let Some(fc) = fill {
         // shader(): the shader colors each pixel, with the fill as vertColor
         let shaded = crate::shader::active_cpu(w, h);
@@ -593,9 +700,9 @@ fn draw_mesh(verts: &[[f32; 3]], tris: &[[usize; 3]], edges: Option<&[[usize; 2]
             cpu.one_pixel(w, h, src, images.clone())
         });
         for t in tris {
-            let (Some(a), Some(b), Some(c)) = (screen[t[0]], screen[t[1]], screen[t[2]]) else { continue };
+            let corners = [clip[t[0]], clip[t[1]], clip[t[2]]];
             if let Some(px) = &px {
-                raster_tri_with(a, b, c, fc.a < 0.999, &|_, _, _| {
+                raster_clip(corners, fc.a < 0.999, &|_, _, _| {
                     let (x, y) = PIXEL.with(|p| p.get());
                     match px.color(x, y, [fc.r, fc.g, fc.b, fc.a]) {
                         Some(c) => Color::from_rgba(c[0].clamp(0.0, 1.0), c[1].clamp(0.0, 1.0), c[2].clamp(0.0, 1.0), c[3].clamp(0.0, 1.0)),
@@ -604,16 +711,13 @@ fn draw_mesh(verts: &[[f32; 3]], tris: &[[usize; 3]], edges: Option<&[[usize; 2]
                 });
                 continue;
             }
-            let (pa, pb, pc) = (world[t[0]], world[t[1]], world[t[2]]);
-            let n = norm(cross(sub(pb, pa), sub(pc, pa)));
-            let center = [(pa[0] + pb[0] + pc[0]) / 3.0, (pa[1] + pb[1] + pc[1]) / 3.0, (pa[2] + pb[2] + pc[2]) / 3.0];
-            raster_tri(a, b, c, shade_with(fc, n, center, eye, &lights, &mat));
+            if lights.is_empty() { raster_clip(corners, fc.a < 0.999, &|_, _, _| fc); continue; }
+            let lit = light_tri(fc, t, &world, turned.as_deref(), eye, &lights, &mat);
+            raster_clip(corners, fc.a < 0.999, &|k0, k1, k2| lit.at(k0, k1, k2));
         }
     }
     if let Some(sc) = stroke {
-        let draw = |i: usize, j: usize| {
-            if let (Some(a), Some(b)) = (screen[i], screen[j]) { raster_line(a, b, sc, weight); }
-        };
+        let draw = |i: usize, j: usize| raster_line_clip(clip[i], clip[j], sc, weight);
         match edges {
             Some(es) => for e in es { draw(e[0], e[1]); },
             None => for t in tris { draw(t[0], t[1]); draw(t[1], t[2]); draw(t[2], t[0]); },
@@ -625,23 +729,19 @@ fn draw_mesh(verts: &[[f32; 3]], tris: &[[usize; 3]], edges: Option<&[[usize; 2]
 /// filled with the texture or the fill, lit, and outlined along `edges`.
 pub(crate) fn draw_mesh_uv(verts: &[[f32; 3]], uvs: &[(f32, f32)], tris: &[[usize; 3]], edges: &[[usize; 2]], tex: Option<u64>) {
     if let Some((vs, imgs)) = crate::shader::active_vertex() { return draw_mesh_vs(&vs, &imgs, verts, Some(uvs), tris, Some(edges)); }
-    let Some(tex) = tex else { return draw_mesh(verts, tris, Some(edges)) };
+    let Some(tex) = tex else { return draw_mesh(verts, None, tris, Some(edges)) };
     let (m, view, proj, eye) = matrices();
-    let (w, h) = dims();
     let vp = mul(&proj, &view);
     let world: Vec<[f32; 3]> = verts.iter().map(|p| { let q = apply(&m, *p); [q[0], q[1], q[2]] }).collect();
-    let screen: Vec<Option<SV>> = world.iter().map(|p| to_screen(apply(&vp, *p), w as f32, h as f32)).collect();
+    let clip: Vec<[f32; 4]> = world.iter().map(|p| apply(&vp, *p)).collect();
     let (lights, mat) = S.with(|s| { let s = s.borrow(); (s.lights.clone(), s.material) });
     let white = Color::from_rgb(1.0, 1.0, 1.0);
     let _ = crate::render::with_texture(tex, |sample| {
         for t in tris {
-            let (Some(a), Some(b), Some(c)) = (screen[t[0]], screen[t[1]], screen[t[2]]) else { continue };
-            let (pa, pb, pc) = (world[t[0]], world[t[1]], world[t[2]]);
-            let n = norm(cross(sub(pb, pa), sub(pc, pa)));
-            let center = [(pa[0] + pb[0] + pc[0]) / 3.0, (pa[1] + pb[1] + pc[1]) / 3.0, (pa[2] + pb[2] + pc[2]) / 3.0];
-            let light = shade_with(white, n, center, eye, &lights, &mat);
+            let lit = light_tri(white, t, &world, None, eye, &lights, &mat);
             let (ua, ub, uc) = (uvs[t[0]], uvs[t[1]], uvs[t[2]]);
-            raster_tri_with(a, b, c, false, &|k0, k1, k2| {
+            raster_clip([clip[t[0]], clip[t[1]], clip[t[2]]], false, &|k0, k1, k2| {
+                let light = lit.at(k0, k1, k2);
                 let col = sample(k0 * ua.0 + k1 * ub.0 + k2 * uc.0, k0 * ua.1 + k1 * ub.1 + k2 * uc.1);
                 Color::from_rgba(col.r * light.r, col.g * light.g, col.b * light.b, col.a)
             });
@@ -649,7 +749,7 @@ pub(crate) fn draw_mesh_uv(verts: &[[f32; 3]], uvs: &[(f32, f32)], tris: &[[usiz
     });
     let (_, stroke, weight) = crate::render::style_pub();
     if let Some(sc) = stroke {
-        for e in edges { if let (Some(a), Some(b)) = (screen[e[0]], screen[e[1]]) { raster_line(a, b, sc, weight); } }
+        for e in edges { raster_line_clip(clip[e[0]], clip[e[1]], sc, weight); }
     }
 }
 
@@ -721,7 +821,7 @@ fn draw_mesh_vs(vcpu: &crate::glsl::Cpu, vimages: &[(usize, usize, Vec<u32>)], v
         for (k, (_, t)) in slots.iter().enumerate() { if *t == crate::glsl::Ty::Int { f.push(at); } at += sizes[k]; }
         f
     };
-    let run_stage = |col: Color| -> Vec<Option<(SV, Vec<f32>)>> {
+    let run_stage = |col: Color| -> Vec<Option<([f32; 4], Vec<f32>)>> {
         let mut vs = vcpu.vertex_with(vimages.to_vec());
         for (k, v) in [("transform", &pmv), ("modelviewMatrix", &mv), ("modelview", &mv), ("projectionMatrix", &proj),
                        ("projection", &proj), ("projmodelviewMatrix", &pmv), ("texMatrix", &IDENT)] {
@@ -743,8 +843,7 @@ fn draw_mesh_vs(vcpu: &crate::glsl::Cpu, vimages: &[(usize, usize, Vec<u32>)], v
             vs.set("vertTexCoord", &[uv.0, uv.1, 0.0, 1.0]);
             vs.set("gl_Position", &[0.0, 0.0, 0.0, 1.0]);
             SHAPE_ATTRIBS.with(|a| if let Some(list) = a.borrow().get(i) { for (n, v) in list { vs.set(n, v); } });
-            let (clip, o) = vs.run(&outs)?;
-            Some((to_screen(clip, w as f32, h as f32)?, o))
+            vs.run(&outs)
         }).collect()
     };
     if let Some(fc) = fill {
@@ -755,7 +854,7 @@ fn draw_mesh_vs(vcpu: &crate::glsl::Cpu, vimages: &[(usize, usize, Vec<u32>)], v
         let mix = std::cell::RefCell::new(&mut mix);
         for t in tris {
             let (Some((a, oa)), Some((b, ob)), Some((c, oc))) = (&corners[t[0]], &corners[t[1]], &corners[t[2]]) else { continue };
-            raster_tri_with(*a, *b, *c, fc.a < 0.999, &|k0, k1, k2| {
+            raster_clip([*a, *b, *c], fc.a < 0.999, &|k0, k1, k2| {
                 let (x, y) = PIXEL.with(|p| p.get());
                 let mut mx = mix.borrow_mut();
                 for j in 0..stride { mx[j] = k0 * oa[j] + k1 * ob[j] + k2 * oc[j]; }
@@ -778,7 +877,7 @@ fn draw_mesh_vs(vcpu: &crate::glsl::Cpu, vimages: &[(usize, usize, Vec<u32>)], v
         // lines go where the vertex stage put the corners, in the stroke color
         let corners = run_stage(sc);
         let draw = |i: usize, j: usize| {
-            if let (Some((a, _)), Some((b, _))) = (&corners[i], &corners[j]) { raster_line(*a, *b, sc, weight); }
+            if let (Some((a, _)), Some((b, _))) = (&corners[i], &corners[j]) { raster_line_clip(*a, *b, sc, weight); }
         };
         match edges {
             Some(es) => for e in es { draw(e[0], e[1]); },
@@ -819,7 +918,7 @@ pub fn box_3d(w: impl Num, h: impl Num, d: impl Num) {
              [3, 2, 6], [3, 6, 7], [0, 3, 7], [0, 7, 4], [1, 5, 6], [1, 6, 2]];
     let e = [[0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4], [0, 4], [1, 5], [2, 6], [3, 7]];
     if crate::record::on() { record_mesh(&v, &t, &e); }
-    draw_mesh(&v, &t, Some(&e));
+    draw_mesh(&v, None, &t, Some(&e));
 }
 #[cfg(feature = "libprocessing")]
 fn record_box(w: f32, h: f32, d: f32) {
@@ -929,18 +1028,16 @@ pub fn sphere(r: impl Num) {
     }
     let (v, t, e) = sphere_mesh(r, us, vs);
     if crate::record::on() { record_mesh(&v, &t, &e); }
-    draw_mesh(&v, &t, Some(&e));
+    let n: Vec<[f32; 3]> = v.iter().map(|p| norm(*p)).collect();
+    draw_mesh(&v, Some(&n), &t, Some(&e));
 }
 pub fn line_3d(x1: impl Num, y1: impl Num, z1: impl Num, x2: impl Num, y2: impl Num, z2: impl Num) {
     lp_route! { crate::lp::line_3d([x1.f(), y1.f(), z1.f()], [x2.f(), y2.f(), z2.f()], crate::render::style_pub().1); return; }
     let (m, view, proj, _) = matrices();
-    let (w, h) = dims();
     let vp = mul(&proj, &view);
-    let s = |p: [f32; 3]| { let q = apply(&m, p); to_screen(apply(&vp, [q[0], q[1], q[2]]), w as f32, h as f32) };
+    let s = |p: [f32; 3]| { let q = apply(&m, p); apply(&vp, [q[0], q[1], q[2]]) };
     let (_, stroke, weight) = crate::render::style_pub();
-    if let (Some(c), Some(a), Some(b)) = (stroke, s([x1.f(), y1.f(), z1.f()]), s([x2.f(), y2.f(), z2.f()])) {
-        raster_line(a, b, c, weight);
-    }
+    if let Some(c) = stroke { raster_line_clip(s([x1.f(), y1.f(), z1.f()]), s([x2.f(), y2.f(), z2.f()]), c, weight); }
 }
 pub fn point_3d(x: impl Num, y: impl Num, z: impl Num) {
     let (x, y, z) = (x.f(), y.f(), z.f());
@@ -952,7 +1049,7 @@ pub fn triangle_3d(x1: impl Num, y1: impl Num, z1: impl Num, x2: impl Num, y2: i
                    x3: impl Num, y3: impl Num, z3: impl Num) {
     let p = [[x1.f(), y1.f(), z1.f()], [x2.f(), y2.f(), z2.f()], [x3.f(), y3.f(), z3.f()]];
     lp_route! { let (f, st, _) = crate::render::style_pub(); crate::lp::triangle_3d(p, f, st); return; }
-    draw_mesh(&p, &[[0, 1, 2]], None);
+    draw_mesh(&p, None, &[[0, 1, 2]], None);
 }
 
 /// Where a point in space lands on the screen.
@@ -987,6 +1084,37 @@ mod tests {
         on_push(); on_scale(2.0, 2.0, 2.0); on_pop();
         let (x4, _) = screen_pos([0.0, 0.0, 10.0]);
         assert!((x3 - x4).abs() < 1e-3);
+    }
+    #[test]
+    fn cut_at_near_and_far() {
+        // half of this line, and nothing of the other, is before the far side
+        assert!(inside(&[0.0, 0.0, 0.5, 1.0], 2) > 0.0 && inside(&[0.0, 0.0, 1.5, 1.0], 2) < 0.0);
+        assert!(inside(&[0.0, 0.0, -1.5, 1.0], 1) < 0.0 && inside(&[0.0, 0.0, 0.0, -1.0], 0) < 0.0);
+        let s = to_screen_cut([0.0, 0.0, 1.000_01, 1.0], 200.0, 100.0);
+        assert!((s.x - 100.0).abs() < 1e-3 && (s.y - 50.0).abs() < 1e-3 && s.z == 1.0);
+    }
+    #[test]
+    fn round_and_flat_corners() {
+        let w = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+        let ns = [[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 0.0, -1.0]];
+        let l = [Directional([1.0; 3], [0.0, 0.0, -1.0])];
+        let white = Color::from_rgb(1.0, 1.0, 1.0);
+        let eye = [0.0, 0.0, 10.0];
+        let Lit::Corners(flat) = light_tri(white, &[0, 1, 2], &w, None, eye, &l, &DEFAULT_MATERIAL) else { panic!() };
+        assert!(flat.iter().all(|c| (c.r - 1.0).abs() < 1e-5));
+        let Lit::Corners(round) = light_tri(white, &[0, 1, 2], &w, Some(&ns), eye, &l, &DEFAULT_MATERIAL) else { panic!() };
+        assert!((round[0].r - 1.0).abs() < 1e-5 && round[1].r < 1e-5 && (round[2].r - 1.0).abs() < 1e-5);
+        assert!((mix3(&round, 0.5, 0.5, 0.0).r - 0.5).abs() < 1e-5);
+    }
+    #[test]
+    fn spot_between_corners() {
+        // a narrow cone in the middle of a big triangle lights only the middle
+        let w = [[-90.0, -90.0, 0.0], [90.0, -90.0, 0.0], [0.0, 90.0, 0.0]];
+        let kind = Kind::Spot { pos: [0.0, -30.0, 50.0], dir: [0.0, 0.0, -1.0], cos_angle: 0.95, conc: 1.0 };
+        let l = [Light { kind, ..Ambient([1.0; 3]) }];
+        let lit = light_tri(Color::from_rgb(1.0, 1.0, 1.0), &[0, 1, 2], &w, None, [0.0, 0.0, 100.0], &l, &DEFAULT_MATERIAL);
+        let third = 1.0 / 3.0;
+        assert!(lit.at(third, third, third).r > 0.9 && lit.at(1.0, 0.0, 0.0).r < 1e-5 && lit.at(0.0, 0.5, 0.5).r < 1e-5);
     }
     #[test]
     fn lighting() {
