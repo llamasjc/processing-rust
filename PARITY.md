@@ -29,8 +29,7 @@ from 1. `LongList`, `DoubleList`, `LongDict` and `DoubleDict` are the Int and
 Float ones, since Lua numbers are already 64-bit.
 
 Window events: `focusGained`, `focusLost`, `mouseEntered`, `mouseExited`,
-`windowMoved`, `windowResized` are called on both renderers (libprocessing
-needs the lp-fork).
+`windowMoved`, `windowResized` are called on both renderers.
 
 ## Left out on purpose
 
@@ -51,8 +50,8 @@ needs the lp-fork).
 
 ## Partial
 
-- `hint()`: `DISABLE_DEPTH_TEST` / `ENABLE_DEPTH_TEST` work on both renderers
-  (libprocessing needs the lp-fork). The other hints tune Processing's
+- `hint()`: `DISABLE_DEPTH_TEST` / `ENABLE_DEPTH_TEST` work on both renderers.
+  The other hints tune Processing's
   OpenGL renderers (stroke sorting, mipmaps, key repeat...) and do nothing
   here, as in Processing's default renderer.
 - `begin_record`: shapes (also ones made with `vertex(x, y, z)`, drawn where
@@ -61,7 +60,7 @@ needs the lp-fork).
   as in Processing: a PDF or SVG can't run a shader.
 
 Cursors: `cursor(img)` / `cursor(img, x, y)` show a picture (RustMode:
-`cursor_image(img)` / `cursor_image_at(img, x, y)`; libprocessing needs the
-lp-fork). `WAIT` is a drawn hourglass where the window system has no busy
+`cursor_image(img)` / `cursor_image_at(img, x, y)`) on the CPU renderer; not on
+libprocessing yet. `WAIT` is a drawn hourglass where the window system has no busy
 cursor, and `MOVE` drawn arrows on libprocessing. Images are numbered from
 65536, so in LuaMode an image is never mistaken for a cursor kind.

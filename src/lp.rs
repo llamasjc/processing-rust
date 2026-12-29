@@ -263,7 +263,7 @@ fn finish_frame() {
     end_draw_guarded(win);
 }
 
-// With the lp-fork a frame costs one engine update. The update renders the
+// With our fork a frame costs one engine update. The update renders the
 // sketch's canvas and, in the same go, shows the window's picture of the frame
 // before; right after it the "show" filter paints this frame's canvas into
 // the window (on the GPU, no update), to be shown by the next update or by
@@ -1283,8 +1283,8 @@ pub(crate) fn add_light(spec: LightSpec) {
     }
 }
 // The material calls, as libprocessing's PBR material: emissive is its glow,
-// shininess its smoothness, specular the shine's color (with the lp-fork;
-// without it a black specular only turns the shine off).
+// shininess its smoothness, specular the shine's color (if the checkout
+// has it; without it a black specular only turns the shine off).
 // Only sent while lights are on: they make libprocessing's material a lit
 // one, which would darken flat shapes. Kept, and sent when lights come on.
 thread_local! { static MATERIAL: std::cell::Cell<([f32; 3], Option<f32>)> = const { std::cell::Cell::new(([0.0; 3], None)) }; }

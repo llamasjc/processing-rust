@@ -23,17 +23,19 @@ regex = { version = "1", default-features = false, features = ["std", "unicode-p
 
 # The libprocessing renderer (Bevy + wgpu). Off by default: it is a large
 # build and needs a newer Rust (edition 2024). RustMode turns it on when the
-# toolbar's renderer menu says libprocessing.
+# toolbar's renderer menu says libprocessing. This is our fork (branch `fork`,
+# tag v0.0.8-fork.3), with fixes the original doesn't have. When you change the
+# commit, update pinned() in build.rs if it supports something new.
 bevy              = { git = "https://github.com/processing/bevy", branch = "main", default-features = false, optional = true }
-processing_core   = { git = "https://github.com/processing/libprocessing", rev = "aaa0215fabda64ce072ec3da3d524e884bf10e20", optional = true }
-processing_render = { git = "https://github.com/processing/libprocessing", rev = "aaa0215fabda64ce072ec3da3d524e884bf10e20", optional = true, features = ["x11", "wayland"] }
-processing_input  = { git = "https://github.com/processing/libprocessing", rev = "aaa0215fabda64ce072ec3da3d524e884bf10e20", optional = true }
+processing_core   = { git = "https://github.com/llamasjc/libprocessing", rev = "d1ce243080e3f8c0a7d762ec19449a33c5a68ca0", optional = true }
+processing_render = { git = "https://github.com/llamasjc/libprocessing", rev = "d1ce243080e3f8c0a7d762ec19449a33c5a68ca0", optional = true, features = ["x11", "wayland"] }
+processing_input  = { git = "https://github.com/llamasjc/libprocessing", rev = "d1ce243080e3f8c0a7d762ec19449a33c5a68ca0", optional = true }
 # to tell GLFW which display system to use (X11 or Wayland)
 glfw              = { version = "0.60", default-features = false, optional = true }
 # X11 only (Wayland sessions go through XWayland): with glfw's "wayland"
 # feature on, glfw-rs hands out Wayland window handles even on X11, and the
 # first GLFW call on them fails with "Wayland: Platform not initialized".
-processing_glfw   = { git = "https://github.com/processing/libprocessing", rev = "aaa0215fabda64ce072ec3da3d524e884bf10e20", optional = true, features = ["x11"] }
+processing_glfw   = { git = "https://github.com/llamasjc/libprocessing", rev = "d1ce243080e3f8c0a7d762ec19449a33c5a68ca0", optional = true, features = ["x11"] }
 
 # Software pixel-buffer windowing for native sketches (not in the browser build)
 [target.'cfg(not(target_family = "wasm"))'.dependencies]

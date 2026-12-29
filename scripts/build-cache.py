@@ -8,7 +8,7 @@ of building the engine and all its crates first.
     scripts/build-cache.py libprocessing
     scripts/build-cache.py all          both
     scripts/build-cache.py all --bg     both, in the background
-    scripts/build-cache.py all --upstream   with the pinned libprocessing, even
+    scripts/build-cache.py all --upstream   with the fork's pinned commit, even
                                           when ~/lp-fork is there (releases)
 
 --bg detaches from the terminal (its own session, so closing the terminal,
@@ -225,7 +225,7 @@ def build(renderer: str, upstream: bool = False):
     # get, even when there's a checkout of your own; releases use this)
     fork_newest = fork_stamp(fork) if fork else None
     if fork:
-        patch = '\n[patch."https://github.com/processing/libprocessing"]\n' + "".join(
+        patch = '\n[patch."https://github.com/llamasjc/libprocessing"]\n' + "".join(
             f'{c} = {{ path = "{(fork / "crates" / c).as_posix()}" }}\n'
             for c in ["processing_core", "processing_render", "processing_input", "processing_glfw"])
     # the same profile RustBuild compiles sketches with

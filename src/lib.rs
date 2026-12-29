@@ -5260,8 +5260,8 @@ pub const DISABLE_STROKE_PURE: i32 = -9;
 pub const ENABLE_ASYNC_SAVEFRAME: i32 = 10;
 pub const DISABLE_ASYNC_SAVEFRAME: i32 = -10;
 /// hint(which): Processing's renderer hints. DISABLE_DEPTH_TEST lets 3D
-/// shapes draw over each other in the order they're drawn (on libprocessing
-/// with the lp-fork); the rest are accepted and change nothing here.
+/// shapes draw over each other in the order they're drawn (on both
+/// renderers); the rest are accepted and change nothing here.
 pub fn hint(which: i32) {
     #[cfg(all(feature = "libprocessing", lp_depth_test))]
     if crate::lp::on() && (which == DISABLE_DEPTH_TEST || which == ENABLE_DEPTH_TEST) {

@@ -161,7 +161,7 @@ missing or out of date, against the libprocessing commit pinned in
 `Cargo.toml`, what users get, even when `~/lp-fork` is there. Every cache
 build shares one target folder (`~/.cache/rustmode-cache/<platform>/target`),
 so Bevy compiles once: after that an engine change rebuilds just the engine
-(about 20 s), and switching between your fork and the pinned libprocessing
+(about 20 s), and switching between your checkout and the pinned commit
 rebuilds just libprocessing's own crates (about 2 minutes). Then it builds
 the jar and zips the mode. Caches for other platforms already in `cache/` go in too if
 they match the engine. Platforms without one build sketches with cargo the
@@ -179,8 +179,9 @@ use cargo.
 The menu left of the mode selector in the toolbar picks where sketches draw:
 
 - **CPU** (default): the rasterizer above, every pixel drawn on the CPU. Small build, works anywhere.
-- **libprocessing**: the Processing Foundation's [libprocessing](https://github.com/processing/libprocessing)
-  (Bevy + wgpu, on the GPU). The engine is built with the `libprocessing` cargo
+- **libprocessing**: [our fork](https://github.com/llamasjc/libprocessing) of the Processing
+  Foundation's libprocessing (Bevy + wgpu, on the GPU), at the commit pinned in
+  `Cargo.toml`. Releases ship it. The engine is built with the `libprocessing` cargo
   feature and the sketch runs with `PROCESSING_RENDERER=libprocessing`; every
   drawing call is handed to `src/lp.rs`, which records it as a libprocessing
   draw command. The first build compiles Bevy and takes several minutes.
@@ -203,8 +204,8 @@ frames that change their lights partway through.
 
 Known differences on libprocessing, for now:
 
-- `specular()` sets the shine's color with the lp-fork; with upstream
-  libprocessing it only turns the shine off (black) or on.
+- `specular()` only turns the shine off (black) or on; its color isn't used.
+- `cursor_image()` doesn't show the picture.
 
 The sketch draws on a canvas of exactly its own size, which is then shown in
 the top left of the window. A window manager that won't make a window that
@@ -213,13 +214,13 @@ sketch at its own size, with black around it. `get()` and `saveFrame()` always
 see just the sketch.
 
 Speed on libprocessing: every engine update renders and waits on the GPU, so
-a frame is kept to as few as possible. With the lp-fork a frame is one update:
+a frame is kept to as few as possible. A frame is one update:
 it renders the sketch's canvas and shows the previous frame in the window,
 then a small GPU pass copies the new canvas into the window for the next
 update. The window is one frame behind the canvas (`get()`, `save()` and
-pixels read the canvas, so they're never behind). Built against upstream it's
-two updates a frame, with nothing behind. The window has no multisampling of
-its own; the canvas does the smoothing. The lp-fork also draws ellipses and
+pixels read the canvas, so they're never behind). Built against the original
+libprocessing it's two updates a frame, with nothing behind. The window has no multisampling of
+its own; the canvas does the smoothing. The fork also draws ellipses and
 lines without the general tessellator, which is several times faster for
 sketches that draw hundreds of them.
 
@@ -295,8 +296,8 @@ vert)`) adds a vertex shader. It gets Processing's attributes (`position`,
 `projection`, `normalMatrix`, `texMatrix`), writes `gl_Position`, and its
 varyings reach the fragment shader, blended across each triangle. While one is
 active every shape goes through the 3D path, as in P3D. On the default renderer
-it also gets `lightCount`, `lightPosition[8]` and the other light uniforms. On
-libprocessing it needs the lp-fork (its `processing::vertex` module).
+it also gets `lightCount`, `lightPosition[8]` and the other light uniforms. It works
+on libprocessing too.
 `color` is each vertex's own fill, and `flat varying int` comes from one
 corner instead of being blended. Vertex shaders
 can read images (`sampler2D` uniforms, set with `shader.set("height", img)`)
@@ -311,7 +312,7 @@ load (constants worked out ahead), so a pixel costs a chain of direct calls.
 keeps drawing inside a rectangle until `no_clip()` or the end of `draw()`, on
 both renderers. `push()` / `pop()` save and restore the transform and style
 together. `hint(DISABLE_DEPTH_TEST)` lets 3D shapes draw over each other in
-the order they're drawn (libprocessing needs the lp-fork); the other hints
+the order they're drawn on both renderers; the other hints
 are accepted and do nothing.
 `link(url)` opens the browser, `launch(&["file.pdf"])` opens a file or runs
 a program, `save_stream(target, source)` copies a file or downloads an
@@ -332,8 +333,7 @@ centered; `rwidth`, `rheight`, `rmouse_x`, `rmouse_y` are in those units.
 
 `attrib("name", value)` (and `attrib_position`, `attrib_normal`,
 `attrib_color`) gives the vertices that follow a value of your own, read in
-a vertex shader as `attribute float name;` (up to vec4). Both renderers; on
-libprocessing it needs the lp-fork.
+a vertex shader as `attribute float name;` (up to vec4). Both renderers.
 
 Supported: float, int, bool, vec2-4, mat2-4, functions (with `out` and `inout`
 parameters), if / for / while / do, `discard`, `const` and `#define`, the

@@ -285,7 +285,7 @@ public class RustBuild {
     File d = localFork();
     if (d == null) return "";
     StringBuilder sb = new StringBuilder(FORK_MARK);
-    sb.append("[patch.\"https://github.com/processing/libprocessing\"]\n");
+    sb.append("[patch.\"https://github.com/llamasjc/libprocessing\"]\n");
     for (String c : new String[] { "processing_core", "processing_render", "processing_input", "processing_glfw" }) {
       String path = new File(d, "crates/" + c).getAbsolutePath().replace("\\", "/");
       sb.append(c).append(" = { path = \"").append(path).append("\" }\n");
@@ -422,7 +422,7 @@ public class RustBuild {
       cmd.add("--features");
       cmd.add("libprocessing");
       File fork = localFork();
-      mode.statusMessage("Building for libprocessing" + (fork != null ? " from " + fork : " (pinned upstream)")
+      mode.statusMessage("Building for libprocessing" + (fork != null ? " from " + fork : " (pinned commit)")
         + ". The first build compiles Bevy and takes several minutes.");
     }
 
@@ -444,7 +444,7 @@ public class RustBuild {
       pb.environment().put(cross.ccVar(), cross.linker);
     }
     // the engine's build.rs checks this same checkout for what it supports
-    // (empty: the pinned upstream commit)
+    // (empty: the pinned commit)
     File fork = localFork();
     pb.environment().put("LIBPROCESSING_DIR", fork == null ? "" : fork.getAbsolutePath());
 

@@ -1,8 +1,16 @@
+// What the pinned libprocessing (our fork, see Cargo.toml) supports.
+// Cargo doesn't tell a build script where a git dependency is, so this is a
+// list; keep it in step with the commit in Cargo.toml.
+fn pinned() {
+    for f in ["lp_attribs", "lp_window_state", "lp_filter_now", "lp_depth_test"] {
+        println!("cargo:rustc-cfg={f}");
+    }
+}
+
 // Older libprocessing checkouts have no Texture draw command; with one of
 // those, textured shapes draw untextured. LIBPROCESSING_DIR names the
 // checkout the build swaps in (RustMode's IDE build and LuaMode's
-// build-libprocessing.sh set it); empty or unset means the pinned upstream
-// commit, which has them.
+// build-libprocessing.sh set it); empty or unset means the pinned commit.
 fn main() {
     println!("cargo::rustc-check-cfg=cfg(lp_no_texture)");
     println!("cargo::rustc-check-cfg=cfg(lp_attribs)");
@@ -13,7 +21,7 @@ fn main() {
     println!("cargo::rustc-check-cfg=cfg(lp_specular)");
     println!("cargo:rerun-if-env-changed=LIBPROCESSING_DIR");
     let dir = std::env::var("LIBPROCESSING_DIR").ok().filter(|d| !d.is_empty()).map(std::path::PathBuf::from);
-    let Some(dir) = dir else { return };
+    let Some(dir) = dir else { return pinned() };
     // the lp-fork passes a material's own vertex attributes (attrib())
     let custom = dir.join("crates/processing_render/src/material/custom.rs");
     println!("cargo:rerun-if-changed={}", custom.display());
