@@ -1,16 +1,14 @@
 package processing.mode.rust;
 
-import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 
 /**
  * Rust Mode's sketch-to-crate step without the IDE, for the web editor's
  * compile server (wrust):
  *
- *   java -cp RustMode.jar:java-tree-sitter.jar processing.mode.rust.RustCli sketch.rs main.rs map.json
+ *   java -cp RustMode.jar processing.mode.rust.RustCli sketch.rs main.rs map.json
  *
  * Writes the main.rs the IDE would build, and map.json: the line map
  * ({main.rs line, sketch line, count} chunks) that points errors at the
@@ -24,7 +22,7 @@ public final class RustCli {
       System.err.println("usage: RustCli sketch.rs main.rs [map.json]");
       System.exit(2);
     }
-    loadNative();
+    NativeLib.load();
     String src = Files.readString(Path.of(args[0]), StandardCharsets.UTF_8)
       .replace("\r\n", "\n").replace('\r', '\n');
     if (!src.endsWith("\n")) src += "\n";
@@ -44,23 +42,6 @@ public final class RustCli {
     } catch (Exception e) {
       System.err.println(e.getMessage() != null ? e.getMessage() : e.toString());
       System.exit(1);
-    }
-  }
-
-  /** The tree-sitter library packed in the jar (as RustMode does in the IDE). */
-  private static void loadNative() throws Exception {
-    String os = System.getProperty("os.name", "").toLowerCase();
-    boolean arm = System.getProperty("os.arch", "").toLowerCase().matches(".*(aarch64|arm64).*");
-    String plat, lib;
-    if (os.contains("win")) { plat = "windows-x86-64"; lib = "java-tree-sitter.dll"; }
-    else if (os.contains("mac")) { plat = arm ? "macos-arm64" : "macos-x86-64"; lib = "libjava-tree-sitter.dylib"; }
-    else { plat = arm ? "linux-arm64" : "linux-x86-64"; lib = "libjava-tree-sitter.so"; }
-    try (InputStream in = RustCli.class.getClassLoader().getResourceAsStream("lib/" + plat + "/" + lib)) {
-      if (in == null) throw new IllegalStateException("lib/" + plat + "/" + lib + " is not in the jar");
-      Path tmp = Path.of(System.getProperty("java.io.tmpdir"))
-        .resolve("rustcli-" + System.getProperty("user.name", "user") + "-" + lib);
-      Files.copy(in, tmp, StandardCopyOption.REPLACE_EXISTING);
-      System.load(tmp.toAbsolutePath().toString());
     }
   }
 }

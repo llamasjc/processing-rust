@@ -18,12 +18,9 @@ fetch commons-collections4-4.4 org/apache/commons/commons-collections4/4.4
 # relative paths, so only the separator differs on Windows
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) SEP=';' ;; *) SEP=':' ;; esac
 JTS=$OUT/java-tree-sitter-$VERSION.jar$SEP$OUT/commons-collections4-4.4.jar
-# Only the parts that don't need Processing. RustMode does, so a stand-in
-# takes its place: RustCli loads the library itself.
-mkdir -p "$OUT/stub"
-echo 'package processing.mode.rust; class RustMode { static boolean isNativeLoaded() { return true; } }' > "$OUT/stub/RustMode.java"
-javac --release 17 -encoding UTF-8 -cp "$JTS" -d "$OUT/classes" "$OUT/stub/RustMode.java" \
-  src/java/{RustCli,RustAnalyzer,RustAnalysis,RustEmitter,SketchBinding,OverloadRewriter}.java
+# only the parts that don't need Processing
+javac --release 17 -encoding UTF-8 -cp "$JTS" -d "$OUT/classes" \
+  src/java/{RustCli,NativeLib,RustAnalyzer,RustAnalysis,RustEmitter,SketchBinding,OverloadRewriter}.java
 
 cat > "$OUT/sketch.rs" <<'EOF'
 fn setup() {

@@ -92,7 +92,7 @@ public class RustAnalyzer {
 
   /** Parse and analyse the sketch source, returning an immutable analysis object. */
   public RustAnalysis analyse() throws UnsupportedEncodingException {
-    if (!RustMode.isNativeLoaded())
+    if (!NativeLib.isLoaded())
       throw new UnsupportedEncodingException("Tree-sitter did not load, see the console. "
         + "Run native/build.sh and rebuild the jar.");
     Parser parser;
