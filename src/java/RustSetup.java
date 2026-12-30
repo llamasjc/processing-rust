@@ -73,10 +73,16 @@ final class RustSetup {
     if (!path.contains(bin)) path = bin + File.pathSeparator + path;
     env.put("PATH", path);
     if (windows()) env.put("Path", path);
-    // Windows: the windows-gnu toolchain, so no Microsoft linker is needed
-    if (windows() && modeFolder != null && !env.containsKey("RUSTUP_TOOLCHAIN"))
-      env.put("RUSTUP_TOOLCHAIN", toolchain(pinnedVersion(modeFolder)));
+    // The version the engine is made for, not whatever rustup's default is: an
+    // older one can't even read Cargo.lock. On Windows it's the windows-gnu
+    // toolchain, so no Microsoft linker is needed.
+    if (modeFolder != null && !env.containsKey("RUSTUP_TOOLCHAIN")) {
+      String tc = toolchain(pinnedVersion(modeFolder));
+      if (windows() || hasToolchain(tc)) env.put("RUSTUP_TOOLCHAIN", tc);
+    }
   }
+
+  private static boolean hasToolchain(String tc) { return runs(tool("rustup"), "run", tc, "rustc", "-V"); }
 
   /** A program by name, looked up in ~/.cargo/bin first. */
   static String tool(String name) {
@@ -118,11 +124,13 @@ final class RustSetup {
    */
   static boolean ensure(RustMode mode, boolean libprocessing) {
     if (checked) return true;
-    // Windows with Rust already there: add the windows-gnu toolchain if it isn't
-    if (windows() && runs(tool("rustup"), "--version")) {
+    // Rust already there: add the version Rust Mode builds with if it isn't
+    if (runs(tool("rustup"), "--version")) {
       String tc = toolchain(pinnedVersion(mode.getFolder()));
-      if (!runs(tool("rustup"), "run", tc, "rustc", "-V")) {
-        mode.statusMessage("Getting the Rust toolchain that needs no Visual Studio (once, a minute or two)...");
+      if (!hasToolchain(tc)) {
+        mode.statusMessage(windows()
+          ? "Getting the Rust toolchain that needs no Visual Studio (once, a minute or two)..."
+          : "Getting Rust " + tc + ", the version Rust Mode builds with (once, a minute or two)...");
         runs(tool("rustup"), "toolchain", "install", tc, "--profile", "minimal");
       }
     }
