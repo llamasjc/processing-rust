@@ -58,18 +58,6 @@ public class RustEmitter {
    * lib.rs could still shadow after {@code use processing::*}.  Using the
    * fully-qualified path is unambiguous in all cases.
    */
-  /**
-   * Is the next thing after this name an opening parenthesis? Inside a macro
-   * (println!, format!) the parser sees loose tokens, not calls, so
-   * {@code mouse_x()} written there looks like a bare {@code mouse_x} and
-   * would be turned into {@code mouse_x()()}.
-   */
-  private static boolean followedByParen(Node node, char[] src) {
-    int i = node.getEndByte();
-    while (i < src.length && Character.isWhitespace(src[i])) i++;
-    return i < src.length && src[i] == '(';
-  }
-
   private static final Map<String, String> GLOBAL_FN_REMAP = Map.of(
     "mousePressed",  "processing::mouse_pressed_global",
     "mouse_pressed", "processing::mouse_pressed_global",
@@ -151,7 +139,9 @@ public class RustEmitter {
     line(sb, "}");
     line(sb, "");
     line(sb, "impl SketchState {");
-    line(sb, "    fn new() -> Self {");
+    // every `let mut` of the sketch becomes a plain field here; without this each
+    // one gives a "does not need to be mutable" warning that isn't true of the sketch
+    line(sb, "    #[allow(unused_mut)] fn new() -> Self {");
     for (SketchBinding b : analysis.bindings()) {
       String kw   = b.mutable() ? "let mut " : "let ";
       // Always emit the type when known so `Default::default()` can be inferred.
@@ -289,7 +279,10 @@ public class RustEmitter {
         if (body == null) return src;
 
         List<Rewrite> rewrites = new ArrayList<>();
-        walkBlock(body, null, srcChars, rewrites, new HashSet<>());
+        // a parameter (mouse_wheel's) hides a sketch variable of the same name
+        Set<String> params = new HashSet<>();
+        collectParams(functionItem(root), srcChars, params);
+        walkBlock(body, null, srcChars, rewrites, params);
 
         // Apply back-to-front so offsets stay valid (char indexes, not bytes).
         rewrites.sort((a, b) -> Integer.compare(b.start, a.start));
@@ -301,17 +294,31 @@ public class RustEmitter {
     return src;
   }
 
-  /** Find the block node inside the first function_item under root. */
-  private static Node findBlock(Node root) {
+  /** The first function_item under root, or null. */
+  private static Node functionItem(Node root) {
     for (int i = 0; i < root.getChildCount(); i++) {
-      Node child = root.getChild(i);
-      if ("function_item".equals(child.getType())) {
-        for (int j = 0; j < child.getChildCount(); j++) {
-          if ("block".equals(child.getChild(j).getType())) return child.getChild(j);
-        }
-      }
+      if ("function_item".equals(root.getChild(i).getType())) return root.getChild(i);
     }
     return null;
+  }
+
+  /** Find the block node inside the first function_item under root. */
+  private static Node findBlock(Node root) {
+    Node fn = functionItem(root);
+    return fn == null ? null : childOfType(fn, "block");
+  }
+
+  private static Node childOfType(Node node, String type) {
+    for (int i = 0; i < node.getChildCount(); i++) {
+      if (type.equals(node.getChild(i).getType())) return node.getChild(i);
+    }
+    return null;
+  }
+
+  /** The parameter names of a function_item. */
+  private static void collectParams(Node fn, char[] src, Set<String> out) {
+    Node params = fn == null ? null : childOfType(fn, "parameters");
+    if (params != null) collectPatternIdents(params, src, out);
   }
 
   // ── Recursive body walker ─────────────────────────────────────────────────────
@@ -347,17 +354,25 @@ public class RustEmitter {
       }
 
       case "identifier" -> {
-        String name = slice(node, src);
-        if (GLOBAL_FNS.contains(name) && !isCallTarget(node, parent) && !isPattern(node, parent)
-            && !followedByParen(node, src)) {
-          // Use fully-qualified form for names that may collide with a user
-          // lifecycle function (e.g. mousePressed, keyPressed, mouse_pressed, key_pressed).
-          String callee = GLOBAL_FN_REMAP.getOrDefault(name, name);
-          rewrites.add(new Rewrite(node.getStartByte(), node.getEndByte(), callee + "()"));
-        } else if (isSketchVar(name) && !shadowed.contains(name)
-                   && !isFieldAccess(node, parent) && !isPattern(node, parent) && !isCallTarget(node, parent)) {
-          rewrites.add(new Rewrite(node.getStartByte(), node.getEndByte(), "__sketch." + name));
-        }
+        if (isCallTarget(node, parent)) return;
+        String value = valueOf(slice(node, src), shadowed);
+        if (value != null) rewrites.add(new Rewrite(node.getStartByte(), node.getEndByte(), value));
+      }
+
+      // `Ball { x, y }`: the name is the field too, so it has to stay: `x: __sketch.x`
+      case "shorthand_field_initializer" -> {
+        Node id = childOfType(node, "identifier");
+        String name = id == null ? "" : slice(id, src);
+        String value = valueOf(name, shadowed);
+        if (value != null) rewrites.add(new Rewrite(id.getStartByte(), id.getEndByte(), name + ": " + value));
+      }
+
+      // Mode::A, 'outer: loop, #[allow(..)], use ..: no variables in there
+      case "scoped_identifier", "label", "lifetime", "attribute_item", "use_declaration" -> { }
+
+      case "macro_invocation" -> {
+        Node args = childOfType(node, "token_tree");
+        if (args != null) walkTokens(args, firstIdentifier(node, src), src, rewrites, shadowed);
       }
 
       case "block" -> {
@@ -369,22 +384,80 @@ public class RustEmitter {
 
       case "closure_expression" -> {
         Set<String> inner = new HashSet<>(shadowed);
-        collectClosureParams(node, src, inner);
-        for (int i = 0; i < node.getChildCount(); i++)
-          walkBlock(node.getChild(i), node, src, rewrites, inner);
+        for (int i = 0; i < node.getChildCount(); i++) {
+          Node c = node.getChild(i);
+          if ("closure_parameters".equals(c.getType())) collectPatternIdents(c, src, inner);
+          else walkBlock(c, node, src, rewrites, inner);
+        }
       }
 
+      // `for <pattern> in <value> <body>`: the names exist in the body only
       case "for_expression" -> {
-        // Shadow all loop-pattern variables inside the for body.
         Set<String> inner = new HashSet<>(shadowed);
-        // The pattern is the first child of for_expression (before `in`).
-        // Collect all identifiers from it recursively.
-        if (node.getChildCount() > 0) {
-          collectPatternIdents(node.getChild(0), src, inner);
+        boolean pattern = false, value = false;
+        for (int i = 0; i < node.getChildCount(); i++) {
+          Node c = node.getChild(i);
+          String ct = c.getType();
+          if ("for".equals(ct)) pattern = true;
+          else if ("in".equals(ct)) { pattern = false; value = true; }
+          else if (pattern) collectPatternIdents(c, src, inner);
+          else if (value) { walkBlock(c, node, src, rewrites, shadowed); value = false; }
+          else walkBlock(c, node, src, rewrites, inner);
         }
-        // Walk all children; the pattern itself is in pattern-position (handled by isPattern).
-        for (int i = 0; i < node.getChildCount(); i++)
-          walkBlock(node.getChild(i), node, src, rewrites, inner);
+      }
+
+      // names from `if let` / `while let` exist in the condition and the body, not in the else
+      case "if_expression", "while_expression" -> {
+        Set<String> inner = new HashSet<>(shadowed);
+        for (int i = 0; i < node.getChildCount(); i++) {
+          Node c = node.getChild(i);
+          walkBlock(c, node, src, rewrites, "else_clause".equals(c.getType()) ? shadowed : inner);
+        }
+      }
+
+      case "let_condition" -> {
+        Node pattern = null;
+        boolean afterEq = false;
+        for (int i = 0; i < node.getChildCount(); i++) {
+          Node c = node.getChild(i);
+          String ct = c.getType();
+          if ("=".equals(ct)) afterEq = true;
+          else if (afterEq) walkBlock(c, node, src, rewrites, shadowed);
+          else if (!"let".equals(ct)) pattern = c;
+        }
+        if (pattern != null) collectPatternIdents(pattern, src, shadowed);
+      }
+
+      case "match_arm" -> {
+        Set<String> inner = new HashSet<>(shadowed);
+        for (int i = 0; i < node.getChildCount(); i++) {
+          Node c = node.getChild(i);
+          if (!"match_pattern".equals(c.getType())) {
+            walkBlock(c, node, src, rewrites, inner);
+            continue;
+          }
+          boolean guard = false;   // `Some(n) if n > limit`
+          for (int j = 0; j < c.getChildCount(); j++) {
+            Node p = c.getChild(j);
+            if ("if".equals(p.getType())) guard = true;
+            else if (guard) walkBlock(p, c, src, rewrites, inner);
+            else collectPatternIdents(p, src, inner);
+          }
+        }
+      }
+
+      // A function inside a function can't see the sketch's variables
+      case "function_item" -> {
+        Set<String> inner = new HashSet<>();
+        for (SketchBinding b : analysis.bindings()) inner.add(b.name());
+        collectParams(node, src, inner);
+        Node body = childOfType(node, "block");
+        if (body != null) walkBlock(body, node, src, rewrites, inner);
+      }
+
+      case "const_item", "static_item" -> {
+        String name = firstIdentifier(node, src);
+        if (name != null) shadowed.add(name);
       }
 
       default -> {
@@ -394,39 +467,122 @@ public class RustEmitter {
     }
   }
 
+  /** What a bare name turns into, or null when it stays as it is. */
+  private String valueOf(String name, Set<String> shadowed) {
+    if (shadowed.contains(name)) return null;
+    if (isSketchVar(name)) return "__sketch." + name;
+    // Fully-qualified for names that may collide with a user lifecycle
+    // function (e.g. mousePressed, keyPressed, mouse_pressed, key_pressed).
+    if (GLOBAL_FNS.contains(name)) return GLOBAL_FN_REMAP.getOrDefault(name, name) + "()";
+    return null;
+  }
+
+  // ── Macros ────────────────────────────────────────────────────────────────────
+
+  /** Macros whose first string (or the one after the condition) is a format string. */
+  private static final Set<String> FORMAT_MACROS = Set.of(
+    "println", "print", "eprintln", "eprint", "format", "write", "writeln", "panic",
+    "assert", "assert_eq", "assert_ne", "debug_assert", "format_args", "todo", "unimplemented", "unreachable");
+
+  /**
+   * Inside a macro the parser gives loose tokens instead of expressions, so
+   * what a name is has to be told from what stands next to it.
+   */
+  private void walkTokens(Node tree, String macro, char[] src, List<Rewrite> rewrites, Set<String> shadowed) {
+    boolean struct = src[tree.getStartByte()] == '{' && afterTypeName(tree, src);
+    for (int i = 0; i < tree.getChildCount(); i++) {
+      Node c = tree.getChild(i);
+      String type = c.getType();
+      if ("token_tree".equals(type)) {
+        // a macro in a macro: vec![format!("{x}")]
+        String inner = i >= 2 && "!".equals(slice(tree.getChild(i - 1), src))
+          && "identifier".equals(tree.getChild(i - 2).getType()) ? slice(tree.getChild(i - 2), src) : null;
+        walkTokens(c, inner, src, rewrites, shadowed);
+      } else if ("identifier".equals(type)) {
+        String name = slice(c, src);
+        String value = valueOf(name, shadowed);
+        if (value == null) continue;
+        int before = c.getStartByte() - 1, after = c.getEndByte();
+        while (before >= 0 && Character.isWhitespace(src[before])) before--;
+        while (after < src.length && Character.isWhitespace(src[after])) after++;
+        char b = before >= 0 ? src[before] : 0, b2 = before >= 1 ? src[before - 1] : 0;
+        char a = after < src.length ? src[after] : 0;
+        if (b == '.' && b2 != '.') continue;                        // p.x, but not 0..x
+        if (b == ':' && b2 == ':' || a == ':') continue;            // Mode::x, x::y, P { x: 1.0 }
+        if (a == '(' || a == '!') continue;                         // a call or a macro
+        if (namedArg(c, src)) continue;                             // println!("{x}", x = 1)
+        if (struct && (b == '{' || b == ',') && (a == ',' || a == '}')) value = name + ": " + value;
+        rewrites.add(new Rewrite(c.getStartByte(), c.getEndByte(), value));
+      }
+    }
+    if (macro != null && FORMAT_MACROS.contains(macro)) inlineFormatArgs(tree, src, rewrites, shadowed);
+  }
+
+  /** Is this name in a macro an argument's: {@code x} in {@code println!("{x}", x = 1)}? */
+  private static boolean namedArg(Node name, char[] src) {
+    int b = name.getStartByte() - 1, a = name.getEndByte();
+    while (b >= 0 && Character.isWhitespace(src[b])) b--;
+    while (a < src.length && Character.isWhitespace(src[a])) a++;
+    return b >= 0 && (src[b] == ',' || src[b] == '(') && a + 1 < src.length
+      && src[a] == '=' && src[a + 1] != '=' && src[a + 1] != '>';
+  }
+
+  /** Is this token tree the braces of {@code Ball { .. }}? */
+  private static boolean afterTypeName(Node tree, char[] src) {
+    int e = tree.getStartByte() - 1;
+    while (e >= 0 && Character.isWhitespace(src[e])) e--;
+    int s = e;
+    while (s >= 0 && (Character.isLetterOrDigit(src[s]) || src[s] == '_')) s--;
+    return s < e && Character.isUpperCase(src[s + 1]);
+  }
+
+  private static final java.util.regex.Pattern PLACEHOLDER =
+    java.util.regex.Pattern.compile("\\{\\{|\\}\\}|\\{\\s*([A-Za-z_]\\w*)?[^{}:]*(?::([^{}]*))?\\}");
+  private static final java.util.regex.Pattern SPEC_ARG =
+    java.util.regex.Pattern.compile("([A-Za-z_]\\w*)\\$");
+
+  /**
+   * {@code println!("{score}")}: a name inside the string can only be a local
+   * variable, so sketch variables (and width, mouse_x...) are handed to the
+   * macro as named arguments: {@code println!("{score}", score = __sketch.score)}.
+   */
+  private void inlineFormatArgs(Node tree, char[] src, List<Rewrite> rewrites, Set<String> shadowed) {
+    Node text = null, last = null;
+    Set<String> given = new HashSet<>();
+    for (int i = 1; i < tree.getChildCount() - 1; i++) {
+      Node c = tree.getChild(i);
+      String type = c.getType();
+      if (type.endsWith("comment")) continue;
+      if (text == null && ("string_literal".equals(type) || "raw_string_literal".equals(type))) text = c;
+      if ("identifier".equals(type) && namedArg(c, src)) given.add(slice(c, src));
+      last = c;
+    }
+    if (text == null) return;
+    Set<String> names = new java.util.LinkedHashSet<>();
+    java.util.regex.Matcher m = PLACEHOLDER.matcher(slice(text, src));
+    while (m.find()) {
+      if (m.group(1) != null) names.add(m.group(1));
+      if (m.group(2) != null) {
+        java.util.regex.Matcher spec = SPEC_ARG.matcher(m.group(2));
+        while (spec.find()) names.add(spec.group(1));
+      }
+    }
+    StringBuilder add = new StringBuilder();
+    boolean comma = ",".equals(slice(last, src));
+    for (String name : names) {
+      String value = given.contains(name) ? null : valueOf(name, shadowed);
+      if (value == null) continue;
+      add.append(comma ? " " : ", ").append(name).append(" = ").append(value);
+      comma = false;
+    }
+    if (add.length() > 0) rewrites.add(new Rewrite(last.getEndByte(), last.getEndByte(), add.toString()));
+  }
+
   // ── Context predicates ────────────────────────────────────────────────────────
 
-  private static boolean isFieldAccess(Node node, Node parent) {
-    if (parent == null) return false;
-    // In `cfg.set(..)` or `ball.x` the name on the left is the receiver and
-    // still a sketch variable; only a name to the right of the dot is a field.
-    if ("field_expression".equals(parent.getType()))
-      return parent.getChildCount() == 0 || parent.getChild(0).getStartByte() != node.getStartByte();
-    return "scoped_identifier".equals(parent.getType());
-  }
-
-  private static boolean isPattern(Node node, Node parent) {
-    if (parent == null) return false;
-    return switch (parent.getType()) {
-      case "let_declaration", "parameter", "tuple_pattern",
-           "struct_pattern", "identifier_pattern",
-           "captured_pattern", "match_arm",
-           "ref_pattern", "mut_pattern",
-           // `for <pat> in` — the bound variable is in pattern position
-           "for_expression",
-           // `if let` / `while let` patterns
-           "let_condition",
-           // fn parameter lists and generic params
-           "function_parameters" -> true;
-      default -> false;
-    };
-  }
-
   private static boolean isCallTarget(Node node, Node parent) {
-    if (parent == null) return false;
-    if ("call_expression".equals(parent.getType()))
-      return parent.getChildCount() > 0 && parent.getChild(0).getStartByte() == node.getStartByte();
-    return "function_item".equals(parent.getType());
+    return parent != null && "call_expression".equals(parent.getType())
+      && parent.getChildCount() > 0 && parent.getChild(0).getStartByte() == node.getStartByte();
   }
 
   // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -446,24 +602,12 @@ public class RustEmitter {
    */
   private static void collectPatternIdents(Node node, char[] src, Set<String> out) {
     String t = node.getType();
-    if ("identifier".equals(t)) {
+    if ("identifier".equals(t) || "shorthand_field_identifier".equals(t)) {
       out.add(slice(node, src));
     } else {
       // Recurse into complex patterns (tuple, struct, ref, …)
       for (int i = 0; i < node.getChildCount(); i++)
         collectPatternIdents(node.getChild(i), src, out);
-    }
-  }
-
-  private static void collectClosureParams(Node closure, char[] src, Set<String> out) {
-    for (int i = 0; i < closure.getChildCount(); i++) {
-      Node c = closure.getChild(i);
-      if ("closure_parameters".equals(c.getType())) {
-        for (int j = 0; j < c.getChildCount(); j++) {
-          Node p = c.getChild(j);
-          if ("identifier".equals(p.getType())) out.add(slice(p, src));
-        }
-      }
     }
   }
 
