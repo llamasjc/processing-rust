@@ -2956,7 +2956,7 @@ mod render {
             if crate::lp::on() {
                 let tex_e = tex.and_then(|id| {
                     let imgs = images().lock();
-                    let img = imgs.get((id as usize).wrapping_sub(1))?;
+                    let img = imgs.get(img_index(id))?;
                     crate::lp::image_entity(id, img_version(id), img.w, img.h, || img.px.iter().flat_map(|c| {
                         let b = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
                         [b(c.r), b(c.g), b(c.b), b(c.a)]
@@ -4390,16 +4390,18 @@ pub fn __set_wheel_delta(d: f32) { *wheel_cell().lock() = d; }
 
 // ──────────────────────────── Canvas / window ────────────────────────────────
 
-pub fn size(w: u32, h: u32) {
+/// What every size() does first. width and height take the new size right away,
+/// as in Processing, so setup() can use them on the next line (new
+/// float[width] and the like).
+fn new_size(w: u32, h: u32) {
     apply_launch_file();
-    // width and height take the new size right away, as in Processing, so
-    // setup() can use them on the next line (new float[width] and the like)
-    {
-        let (cw, ch) = (w.clamp(1, MAX_CANVAS), h.clamp(1, MAX_CANVAS));
-        let mut g = globals().write();
-        g.width = cw as f32;
-        g.height = ch as f32;
-    }
+    let (cw, ch) = (w.clamp(1, MAX_CANVAS), h.clamp(1, MAX_CANVAS));
+    let mut g = globals().write();
+    g.width = cw as f32;
+    g.height = ch as f32;
+}
+pub fn size(w: u32, h: u32) {
+    new_size(w, h);
     lp_route! {
         let (w, h) = (w.clamp(1, MAX_CANVAS), h.clamp(1, MAX_CANVAS));
         glfw::set_size(w, h);
@@ -6151,6 +6153,7 @@ pub const P3D: u32 = 3;
 pub fn size_renderer(w: u32, h: u32, renderer: u32) {
     lp_route! {
         if renderer == P3D {
+            new_size(w, h);
             let (w, h) = (w.clamp(1, MAX_CANVAS), h.clamp(1, MAX_CANVAS));
             glfw::set_size(w, h);
             crate::lp::size_3d(w, h);

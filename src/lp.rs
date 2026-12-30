@@ -14,6 +14,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use bevy::color::{Color as BColor, LinearRgba};
+use bevy::mesh::Mesh;
 use bevy::math::{Affine3A, Mat3, Vec3, Vec4};
 use bevy::prelude::Entity;
 use bevy::render::render_resource::{Extent3d, TextureFormat};
@@ -638,7 +639,7 @@ fn shaded_3d(draw: DrawCommand) -> bool {
 /// texture coordinates and colors, built in one go like libprocessing's own
 /// box), so the custom material can draw it. The outline is drawn as usual.
 fn shaded_2d(pts: &[(f32, f32)], outline: DrawCommand) -> bool {
-    let Some(mat) = SHADING.with(|s| s.get()) else { return false };
+    let Some(mat) = SHADING.with(|s| s.get()) else { return lit_2d(pts, outline) };
     let Some(fill) = crate::render::style_pub().0 else { return false };
     if pts.len() < 3 { return false; }
     let verts: Vec<[f32; 3]> = pts.iter().map(|p| [p.0, p.1, 0.0]).collect();
@@ -655,6 +656,31 @@ fn shaded_2d(pts: &[(f32, f32)], outline: DrawCommand) -> bool {
     }
     true
 }
+/// A filled 2D shape with lights on. libprocessing multiplies the fill with
+/// itself for its own lit flat shapes, which makes them too dark, so the fill
+/// goes out as a white mesh. The outline is drawn as usual.
+fn lit_2d(pts: &[(f32, f32)], outline: DrawCommand) -> bool {
+    if !LIT.with(|l| l.get()) || pts.len() < 3 { return false; }
+    // a sheared shape goes out corner by corner (see bake)
+    if target().and_then(skewed).is_some() { return false; }
+    let (Some(_), stroke, _) = crate::render::style_pub() else { return false };
+    let verts: Vec<[f32; 3]> = pts.iter().map(|p| [p.0, p.1, 0.0]).collect();
+    let (tris, _) = crate::render::shape_triangles(0, &verts, true);
+    let Some(g) = whole_mesh_full(&verts, &tris, Color::from_rgb(1.0, 1.0, 1.0), &[], None, false) else { return false };
+    cmd(DrawCommand::PushStyle);
+    cmd(DrawCommand::NoStroke);
+    cmd(DrawCommand::Geometry(g));
+    cmd(DrawCommand::PopStyle);
+    if stroke.is_some() {
+        cmd(DrawCommand::PushStyle);
+        cmd(DrawCommand::NoFill);
+        cmd(outline);
+        cmd(DrawCommand::PopStyle);
+    }
+    true
+}
+/// Whether a flat shape's fill is made here, from its outline (shader(), lights).
+fn own_fill() -> bool { SHADING.with(|s| s.get()).is_some() || LIT.with(|l| l.get()) }
 /// A Geometry whose mesh is complete when it's made: positions, normals,
 /// colors, texture coordinates (across the shape's box) and indices.
 fn whole_mesh(verts: &[[f32; 3]], tris: &[[usize; 3]], fill: Color) -> Option<Entity> { whole_mesh_with(verts, tris, fill, &[]) }
@@ -668,7 +694,7 @@ fn whole_mesh_with(verts: &[[f32; 3]], tris: &[[usize; 3]], fill: Color, attrs: 
 fn whole_mesh_full(verts: &[[f32; 3]], tris: &[[usize; 3]], fill: Color, attrs: &[Vec<(String, Vec<f32>)>],
                    normals: Option<&[[f32; 3]]>, both_sides: bool) -> Option<Entity> {
     use bevy::asset::RenderAssetUsages;
-    use bevy::mesh::{Indices, Mesh, PrimitiveTopology};
+    use bevy::mesh::{Indices, PrimitiveTopology};
     let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
     for v in verts { x0 = x0.min(v[0]); y0 = y0.min(v[1]); x1 = x1.max(v[0]); y1 = y1.max(v[1]); }
     let (bw, bh) = ((x1 - x0).max(1e-6), (y1 - y0).max(1e-6));
@@ -707,6 +733,10 @@ fn whole_mesh_full(verts: &[[f32; 3]], tris: &[[usize; 3]], fill: Color, attrs: 
     #[cfg(not(lp_attribs))]
     let _ = attrs;
     mesh.insert_indices(Indices::U32(idx));
+    add_geometry(mesh)
+}
+/// Hands a finished mesh to libprocessing, for this frame.
+fn add_geometry(mesh: Mesh) -> Option<Entity> {
     let attrs = vec![pr::geometry_attribute_position(), pr::geometry_attribute_normal(), pr::geometry_attribute_color(), pr::geometry_attribute_uv()];
     let g = processing_core::app_mut(|app| {
         let world = app.world_mut();
@@ -1007,8 +1037,8 @@ pub(crate) fn rect(x: f32, y: f32, w: f32, h: f32, radii: [f32; 4]) {
 }
 pub(crate) fn ellipse(cx: f32, cy: f32, w: f32, h: f32) {
     let c = DrawCommand::Ellipse { cx, cy, w, h };
-    // the outline is only worked out when a shader needs it
-    if SHADING.with(|s| s.get()).is_none() { return cmd(c); }
+    // the outline is only worked out when it's needed
+    if !own_fill() { return cmd(c); }
     if !shaded_2d(&arc_outline(cx, cy, w, h, 0.0, std::f32::consts::TAU, false), c.clone()) { cmd(c); }
 }
 /// Points around an ellipse (or part of it, with the center for a pie).
@@ -1059,8 +1089,8 @@ pub(crate) fn arc(cx: f32, cy: f32, w: f32, h: f32, start: f32, stop: f32, mode:
     }
     let mode = match mode { 2 => ArcMode::Chord, 3 => ArcMode::Pie, 1 => ArcMode::Open, _ => ArcMode::Open };
     let c = DrawCommand::Arc { cx, cy, w, h, start, stop, mode };
-    // the outline only matters with shader() on
-    if SHADING.with(|s| s.get()).is_none() || !shaded_2d(&arc_outline(cx, cy, w, h, start, stop, pie), c.clone()) { cmd(c); }
+    // the outline only matters with shader() or lights on
+    if !own_fill() || !shaded_2d(&arc_outline(cx, cy, w, h, start, stop, pie), c.clone()) { cmd(c); }
 }
 thread_local! {
     /// A shape being built while shader() is on: its kind and vertices.
@@ -1154,12 +1184,50 @@ fn base_coords(t: Entity) {
 }
 
 pub(crate) fn box_3d(w: f32, h: f32, d: f32) {
-    let c = DrawCommand::Box { width: w, height: h, depth: d };
-    if !shaded_3d(c.clone()) { cmd(c); }
+    solid(DrawCommand::Box { width: w, height: h, depth: d }, || {
+        let (x, y, z) = (w / 2.0, h / 2.0, d / 2.0);
+        (vec![[-x, -y, -z], [x, -y, -z], [x, y, -z], [-x, y, -z], [-x, -y, z], [x, -y, z], [x, y, z], [-x, y, z]],
+         vec![[0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4], [0, 4], [1, 5], [2, 6], [3, 7]])
+    });
 }
 pub(crate) fn sphere(r: f32, sectors: u32, stacks: u32) {
-    let c = DrawCommand::Sphere { radius: r, sectors, stacks };
-    if !shaded_3d(c.clone()) { cmd(c); }
+    solid(DrawCommand::Sphere { radius: r, sectors, stacks }, || {
+        let (v, _, e) = crate::three::sphere_mesh(r, sectors as usize, stacks as usize);
+        (v, e)
+    });
+}
+/// A box or sphere, and its edges. libprocessing's own outline only shows
+/// around the shape (its faces cover the edges between them), and without a
+/// fill it fills the shape white. So the edges are drawn here as well, and
+/// are all there is after no_fill().
+fn solid(c: DrawCommand, edges: impl FnOnce() -> (Vec<[f32; 3]>, Vec<[usize; 2]>)) {
+    let (fill, stroke, _) = crate::render::style_pub();
+    if let Some(f) = fill {
+        if !shaded_3d(c.clone()) {
+            // libprocessing takes a see-through fill for a solid one here,
+            // unless a blend mode is set
+            let clear = f.a < 1.0 && crate::render::blend_mode() == 0;
+            if clear { cmd(DrawCommand::BlendMode(Some(bevy::render::render_resource::BlendState::ALPHA_BLENDING))); }
+            cmd(c);
+            if clear { cmd(DrawCommand::BlendMode(None)); }
+        }
+    }
+    let Some(color) = stroke else { return };
+    let (mut v, e) = edges();
+    // a hair outside the faces, so they don't cover the edges
+    if fill.is_some() { for p in v.iter_mut().flatten() { *p *= 1.002; } }
+    if let Some(g) = line_mesh(&v, &e, color) { unlit_lines(g, color); }
+}
+/// Lines between corners, as one mesh.
+fn line_mesh(v: &[[f32; 3]], e: &[[usize; 2]], c: Color) -> Option<Entity> {
+    use bevy::mesh::{Indices, PrimitiveTopology};
+    let mut mesh = Mesh::new(PrimitiveTopology::LineList, bevy::asset::RenderAssetUsages::default());
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, v.to_vec());
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0f32, 0.0, 1.0]; v.len()]);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, vec![[c.r, c.g, c.b, 1.0]; v.len()]);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.0f32, 0.0]; v.len()]);
+    mesh.insert_indices(Indices::U32(e.iter().flatten().map(|i| *i as u32).collect()));
+    add_geometry(mesh)
 }
 /// camera(eye, center, up) in Processing's coordinates (see processing_coords).
 pub(crate) fn camera(eye: [f32; 3], center: [f32; 3], up: [f32; 3]) {
@@ -1253,7 +1321,7 @@ pub(crate) fn frustum(l: f32, r: f32, b: f32, t: f32, n: f32, f: f32) {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) enum LightSpec { Ambient([f32; 3]), Directional([f32; 3], [f32; 3]), Point([f32; 3], [f32; 3]),
     /// color, position, direction, half-angle of the cone
-    Spot([f32; 3], [f32; 3], [f32; 3], f32) }
+    Spot([f32; 3], [f32; 3], [f32; 3], f32, f32) }
 thread_local! {
     static WANT: RefCell<Vec<LightSpec>> = const { RefCell::new(Vec::new()) };
     static HAVE: RefCell<(Vec<LightSpec>, Vec<Entity>)> = const { RefCell::new((Vec::new(), Vec::new())) };
@@ -1344,7 +1412,8 @@ fn point_lumens(p: [f32; 3], w: u32, h: u32) -> f32 {
     let d = Vec3::new(p[0] - w as f32 / 2.0, p[1] - h as f32 / 2.0, p[2]).length().max(1.0);
     POINT_LUMENS_PER_UNIT2 * d * d
 }
-const POINT_LUMENS_PER_UNIT2: f32 = 2.2e5;
+// the lumens that reach a surface one unit away as DIR_LUX
+const POINT_LUMENS_PER_UNIT2: f32 = DIR_LUX * 4.0 * std::f32::consts::PI;
 fn begin_frame_lights() {
     WANT.with(|w| w.borrow_mut().clear());
     LIT_DRAWN.with(|d| d.set(false));
@@ -1390,15 +1459,23 @@ fn sync_lights() {
                     Err(e) => fail("a directional light", e),
                 }
             }
-            LightSpec::Spot(c, p, d, angle) => {
+            LightSpec::Spot(c, p, d, angle, conc) => {
                 let range = (w.max(h) as f32) * 4.0;
-                let outer = angle.clamp(0.01, std::f32::consts::FRAC_PI_2 - 0.01);
+                let angle = angle.clamp(0.01, std::f32::consts::FRAC_PI_2 - 0.01);
+                // Processing's light gets weaker away from the middle by
+                // cos(angle) to the power of the concentration. Bevy's fades to
+                // nothing between two cones, as a square, which is that power
+                // for 2, and close to it for more when the cone gets narrower.
+                let narrow = 2.0 / conc.max(1e-3);
+                let (inner, outer) = if narrow <= 1.0 - angle.cos() + 0.02 {
+                    (0.0, (1.0 - narrow).clamp(-1.0, 1.0).acos().clamp(0.01, angle))
+                } else { (angle * 0.8, angle) };
                 let lumens = point_lumens(p, w, h);
                 // reach just past the canvas: Bevy culls a spot light by a sphere
                 // along its cone, and a far reach puts that sphere out of view
                 let reach = Vec3::new(p[0] - hw, p[1] - hh, p[2]).length() + w.max(h) as f32 * 2.0;
                 let _ = range;
-                match pr::light_create_spot(main, BColor::linear_rgb(c[0], c[1], c[2]), lumens, reach, 0.0, outer * 0.8, outer) {
+                match pr::light_create_spot(main, BColor::linear_rgb(c[0], c[1], c[2]), lumens, reach, 0.0, inner, outer) {
                     Ok(e) => {
                         let pos = Vec3::new(p[0] - hw, -(p[1] - hh), p[2]);
                         let _ = pr::transform_set_position(e, pos);
@@ -1451,9 +1528,14 @@ pub(crate) fn line_3d(a: [f32; 3], b: [f32; 3], stroke: Option<Color>) {
     let Some(c) = stroke else { return };
     let topology = if a == b { pr::geometry::Topology::PointList } else { pr::geometry::Topology::LineList };
     let pts: Vec<[f32; 3]> = if a == b { vec![a] } else { vec![a, b] };
-    let Some(g) = mesh(topology, &pts, None, Some(c)) else { return };
+    let Some(g) = mesh(topology, &pts, None, Some(Color { a: 1.0, ..c })) else { return };
+    unlit_lines(g, c);
+}
+/// The lines have their color in the mesh, and the material's is multiplied
+/// with it: white, and only as see-through as the stroke.
+fn unlit_lines(g: Entity, c: Color) {
     cmd(DrawCommand::PushStyle);
-    cmd(DrawCommand::Fill(col(c)));
+    cmd(DrawCommand::Fill(BColor::srgba(1.0, 1.0, 1.0, c.a)));
     cmd(DrawCommand::Unlit);
     cmd(DrawCommand::Geometry(g));
     cmd(DrawCommand::PopStyle);
@@ -1477,7 +1559,6 @@ pub(crate) fn mesh_3d(verts: &[[f32; 3]], uvs: &[[f32; 2]], tris: &[[usize; 3]],
     if tris.is_empty() { return; }
     #[cfg(lp_no_texture)]
     let tex: Option<Entity> = { let _ = tex; None };
-    // flat (unlit) shapes take their color from the vertices
     let fill_c = crate::render::style_pub().0;
     let vc = match (tex, fill_c) {
         (Some(_), _) => TINT.with(|t| t.get()).unwrap_or(Color::from_rgb(1.0, 1.0, 1.0)),
@@ -1485,6 +1566,9 @@ pub(crate) fn mesh_3d(verts: &[[f32; 3]], uvs: &[[f32; 2]], tris: &[[usize; 3]],
         (None, None) => return,
     };
     let g = match pr::geometry_create(pr::geometry::Topology::TriangleList) { Ok(g) => g, Err(e) => { fail("making a mesh", e); return; } };
+    // the material has the fill (or tint) already, and is multiplied with the
+    // corners' color: only a shader() needs it there
+    let vc = if SHADING.with(|s| s.get()).is_some() { vc } else { Color::from_rgb(1.0, 1.0, 1.0) };
     let _ = pr::geometry_color(g, Vec4::new(vc.r, vc.g, vc.b, vc.a));
     for t in tris {
         let (a, b, c) = (Vec3::from_array(verts[t[0]]), Vec3::from_array(verts[t[1]]), Vec3::from_array(verts[t[2]]));

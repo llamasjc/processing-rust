@@ -388,7 +388,7 @@ pub fn spot_light(r: impl Num, g: impl Num, b: impl Num, x: impl Num, y: impl Nu
     let tip = apply(&m, [x.f() + nx.f(), y.f() + ny.f(), z.f() + nz.f()]);
     let dir = norm(sub([tip[0], tip[1], tip[2]], pos));
     let (angle, conc) = (angle.f(), concentration.f().max(0.0));
-    lp_route! { crate::lp::add_light(crate::lp::LightSpec::Spot(c, pos, dir, angle)); return; }
+    lp_route! { crate::lp::add_light(crate::lp::LightSpec::Spot(c, pos, dir, angle, conc)); return; }
     S.with(|s| { let mut s = s.borrow_mut(); let (spec, fall) = (s.light_spec, s.light_fall);
         s.lights.push(Light { kind: Kind::Spot { pos, dir, cos_angle: angle.cos(), conc }, c, spec, fall }); });
 }
