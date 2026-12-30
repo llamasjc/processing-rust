@@ -5290,6 +5290,7 @@ pub fn launch(args: &[&str]) -> bool {
 /// save_stream("copy.zip", "https://.../file.zip" or "data/file.zip"):
 /// copies a file or downloads an address (with curl) into the sketch folder.
 pub fn save_stream(target: &str, source: &str) -> bool {
+    paths::make_folder_of(target);
     if source.contains("://") {
         return std::process::Command::new("curl").args(["-fsSL", "-o", target, source])
             .status().map(|s| s.success()).unwrap_or(false);
@@ -5500,6 +5501,7 @@ pub fn save_frame(name: &str) {
         .flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8])
         .collect();
     let write = || -> Result<(), Box<dyn std::error::Error>> {
+        paths::make_folder_of(&path);
         let f = std::io::BufWriter::new(std::fs::File::create(&path)?);
         let mut enc = png::Encoder::new(f, w, h);
         enc.set_color(png::ColorType::Rgb);

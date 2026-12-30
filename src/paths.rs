@@ -33,6 +33,12 @@ pub fn save_path(name: &str) -> String {
     if let Some(d) = p.parent() { let _ = std::fs::create_dir_all(d); }
     p.to_string_lossy().into_owned()
 }
+/// Makes the folder a file is about to be written in, as Processing does.
+pub(crate) fn make_folder_of(path: &str) {
+    if let Some(d) = std::path::Path::new(path).parent() {
+        if !d.as_os_str().is_empty() { let _ = std::fs::create_dir_all(d); }
+    }
+}
 /// listPaths(dir): absolute paths of what is in a folder (relative to the
 /// sketch folder), sorted. Empty if it is not a folder.
 pub fn list_paths(dir: &str) -> Vec<String> {

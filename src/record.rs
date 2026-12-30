@@ -40,6 +40,7 @@ pub fn end_record() -> bool {
     let (w, h) = (crate::width(), crate::height());
     let pdf = r.kind.contains("pdf") || (r.kind.is_empty() && r.path.to_lowercase().ends_with(".pdf"));
     let bytes = if pdf { write_pdf(&r.items, &r.fonts, w, h) } else { write_svg(&r.items, &r.fonts, w, h).into_bytes() };
+    crate::paths::make_folder_of(&r.path);
     match std::fs::write(&r.path, bytes) {
         Ok(()) => true,
         Err(e) => { eprintln!("endRecord(): can't write {}: {e}", r.path); false }
