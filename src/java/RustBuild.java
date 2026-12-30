@@ -848,7 +848,7 @@ public class RustBuild {
 
     List<RustProblem> diagnostics = new ArrayList<>();
     List<String> lines = new ArrayList<>();
-    String firstError = null;
+    String firstError = null, anyError = null;   // anyError: one without a line in the sketch
     boolean mismatch = false;
     BufferedReader reader = new BufferedReader(new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8));
     String line;
@@ -859,6 +859,7 @@ public class RustBuild {
       RustProblem dp = parseRewrittenDiagnostic(rewritten);
       if (dp != null) diagnostics.add(dp);
       if (firstError == null && dp != null && dp.getSeverity() == RustProblem.ERROR) firstError = rewritten.trim();
+      if (anyError == null && (rewritten.startsWith("error") || rewritten.contains(": error"))) anyError = rewritten.trim();
     }
     int exit;
     try { exit = proc.waitFor(); } finally { cargoProc = null; }
@@ -870,7 +871,7 @@ public class RustBuild {
     // the sketch's own messages, as cargo would show them
     for (String l : lines) mode.statusMessage(l);
     if (exit != 0) {
-      throw new CargoException(firstError != null ? firstError : "rustc failed (exit " + exit + ")", diagnostics);
+      throw new CargoException(firstError != null ? firstError : anyError != null ? anyError : "rustc failed (exit " + exit + ")", diagnostics);
     }
     return binary.isFile() ? binary : null;
   }

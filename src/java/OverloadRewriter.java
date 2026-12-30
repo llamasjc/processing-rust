@@ -251,7 +251,7 @@ final class OverloadRewriter {
   }
 
   /** If a string, char literal or comment starts at {@code i}, return the index after it. */
-  private static int skipNonCode(String s, int i) {
+  static int skipNonCode(String s, int i) {
     int n = s.length();
     char c = s.charAt(i);
     if (c == '/' && i + 1 < n && s.charAt(i + 1) == '/') {

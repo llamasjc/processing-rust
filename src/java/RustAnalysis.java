@@ -18,6 +18,8 @@ public record RustAnalysis(
   String sketchName,
   /** Locations (1-based {row, col}) of ERROR/MISSING nodes found during parsing. */
   List<int[]> parseErrorLocations,
+  /** true if the parser had to make up a token that isn't there, like a closing bracket. */
+  boolean missingTokens,
   /** 1-based sketch line each item starts on. Keys: the item's text as held in
    *  lifecycleFns / passthroughItems, and "let:&lt;name&gt;" for a top-level binding. */
   Map<String, Integer> itemLines

@@ -76,6 +76,7 @@ public class RustAnalyzer {
   private final Map<String, Integer>       itemLines = new java.util.HashMap<>();
   /** 1-based {row, col} pairs for each ERROR / MISSING node found. */
   private final List<int[]>                parseErrorLocations = new ArrayList<>();
+  private boolean missingTokens;
 
   // ── Construction ────────────────────────────────────────────────────────────
 
@@ -119,6 +120,7 @@ public class RustAnalyzer {
       List.copyOf(passthroughItems),
       sketchName,
       List.copyOf(parseErrorLocations),
+      missingTokens,
       Map.copyOf(itemLines)
     );
   }
@@ -126,12 +128,14 @@ public class RustAnalyzer {
   // ── Walk ─────────────────────────────────────────────────────────────────────
 
   /**
-   * Recursively collect ERROR and MISSING nodes, recording their 1-based
-   * {row, col} so the linter can place gutter markers at real positions.
+   * Recursively collect ERROR nodes, recording their 1-based {row, col} so
+   * the linter can place gutter markers at real positions, and note whether
+   * a token is missing.
    */
   private void checkParseErrors(Node node) {
     String type = node.getType();
-    if ("ERROR".equals(type) || "MISSING".equals(type)) {
+    if (node.isMissing()) missingTokens = true;
+    if ("ERROR".equals(type)) {
       // getStartPoint() returns a two-element int[] {row, col}, 0-based.
       parseErrorLocations.add(new int[]{ node.getStartPoint().getRow() + 1, node.getStartPoint().getColumn() + 1 }); // 1-based
       // Still recurse: a single ERROR node can contain nested errors.

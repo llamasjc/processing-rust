@@ -61,12 +61,68 @@ public class RustLinter {
 
   // ── Checks ────────────────────────────────────────────────────────────────────
 
-  /** Surface a generic syntax-error notice when Tree-sitter found ERROR/MISSING nodes. */
+  /**
+   * A syntax error, where it is. Brackets first: the parser puts an unclosed
+   * one anywhere (often line 1), and rustc finds it at the end of the
+   * generated file, which isn't in the sketch. Other missing tokens (a `;`)
+   * are left to rustc, which names them and their line.
+   */
   private void checkParseErrors(List<LintProblem> problems) {
-    if (analysis.hasParseErrors()) {
-      problems.add(new LintProblem(0, 1,
-        "Sketch contains a syntax error — fix it before running."));
+    if (analysis.hasParseErrors() || analysis.missingTokens()) {
+      LintProblem bracket = checkBrackets();
+      if (bracket != null) { problems.add(bracket); return; }
     }
+    if (analysis.hasParseErrors()) {
+      int[] loc = tabAndLine(analysis.parseErrorLocations().get(0)[0]);
+      problems.add(new LintProblem(loc[0], loc[1],
+        "Syntax error on this line or just before it."));
+    }
+  }
+
+  /** The first bracket without its partner, or null when they all match. */
+  private LintProblem checkBrackets() {
+    SketchCode[] codes = sketch.getCode();
+    for (int t = 0; t < codes.length; t++) {
+      String s = codes[t].getProgram();
+      if (s == null) continue;
+      java.util.ArrayDeque<int[]> open = new java.util.ArrayDeque<>();   // {bracket, line}
+      int line = 1;
+      for (int i = 0; i < s.length(); ) {
+        int skip = OverloadRewriter.skipNonCode(s, i);
+        if (skip > i) {
+          for (; i < skip; i++) if (s.charAt(i) == '\n') line++;
+          continue;
+        }
+        char c = s.charAt(i++);
+        if (c == '\n') line++;
+        else if (c == '(' || c == '[' || c == '{') open.push(new int[] { c, line });
+        else if (c == ')' || c == ']' || c == '}') {
+          if (open.isEmpty()) return new LintProblem(t, line, "Syntax error: this `" + c + "` closes nothing.");
+          int[] o = open.pop();
+          if (c != closing(o[0])) return new LintProblem(t, o[1], unclosed(o[0]));
+        }
+      }
+      if (!open.isEmpty()) return new LintProblem(t, open.peek()[1], unclosed(open.peek()[0]));
+    }
+    return null;
+  }
+
+  private static char closing(int open) { return open == '(' ? ')' : open == '[' ? ']' : '}'; }
+
+  private static String unclosed(int open) {
+    return "Syntax error: the `" + (char) open + "` on this line is missing its `" + closing(open) + "`.";
+  }
+
+  /** {tab index, 1-based line in it} for a line of all tabs joined with newlines (RustEditor.doRun). */
+  private int[] tabAndLine(int line) {
+    SketchCode[] codes = sketch.getCode();
+    for (int t = 0; t < codes.length; t++) {
+      String prog = codes[t].getProgram();
+      int lines = prog == null ? 1 : (int) prog.chars().filter(c -> c == '\n').count() + 1;
+      if (line <= lines) return new int[] { t, line };
+      line -= lines;
+    }
+    return new int[] { 0, 1 };
   }
 
   /** Every sketch must define {@code fn draw()}. */
@@ -83,16 +139,18 @@ public class RustLinter {
   }
 
   /**
-   * Top-level bindings with no type annotation and no initialiser cannot be
-   * emitted as SketchState fields; warn the user to add a type annotation.
+   * Top-level bindings whose type isn't written and can't be told from the
+   * value cannot be emitted as SketchState fields. Without this, rustc says
+   * "expected `()`", which means nothing to someone reading the sketch.
    */
   private void checkBindingTypes(List<LintProblem> problems) {
     for (SketchBinding b : analysis.bindings()) {
-      if (b.typeAnn() == null && b.init() == null) {
+      String type = b.typeAnn() != null ? b.typeAnn() : RustEmitter.inferType(b.init());
+      if (type == null || b.typeAnn() == null && type.matches(".*\\b_\\b.*")) {
         int[] loc = findBindingLine(b.name());
         problems.add(new LintProblem(loc[0], loc[1],
-          "Sketch variable '" + b.name() + "' needs a type annotation or an initialiser: " +
-          "let " + b.name() + ": YourType = …;"));
+          "Sketch variable '" + b.name() + "' needs its type written: " +
+          "let " + (b.mutable() ? "mut " : "") + b.name() + ": Type = ...;"));
       }
     }
   }
