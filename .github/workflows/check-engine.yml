@@ -2,7 +2,7 @@ name: check-engine
 
 # Validates that:
 #   1. The processing crate (src/lib.rs + Cargo.toml) compiles cleanly.
-#   2. All examples/*/expected_main.rs compile against it.
+#   2. All scripts/ci/expected/*.rs compile against it.
 #
 # Runs on every push or PR that touches the Rust source.
 
@@ -12,14 +12,14 @@ on:
       - 'src/*.rs'
       - 'Cargo.toml'
       - 'Cargo.lock'
-      - 'examples/**'
+      - 'scripts/ci/expected/**'
       - '.github/workflows/check-engine.yml'
   pull_request:
     paths:
       - 'src/*.rs'
       - 'Cargo.toml'
       - 'Cargo.lock'
-      - 'examples/**'
+      - 'scripts/ci/expected/**'
 
 jobs:
   check:
@@ -48,7 +48,7 @@ jobs:
 
       # ── Check each example expected output ────────────────────────────────
       # We create a throwaway sketch project in /tmp that depends on the crate
-      # via a path dep, then swap in each expected_main.rs as main.rs.
+      # via a path dep, then swap in each expected file as main.rs.
       - name: Set up sketch test project
         run: |
           mkdir -p /tmp/sketch-test/src
@@ -65,15 +65,15 @@ jobs:
 
       - name: Check Bouncing_Ball
         run: |
-          cp examples/Bouncing_Ball/expected_main.rs /tmp/sketch-test/src/main.rs
+          cp scripts/ci/expected/Bouncing_Ball.rs /tmp/sketch-test/src/main.rs
           cargo check --manifest-path /tmp/sketch-test/Cargo.toml
 
       - name: Check Clock
         run: |
-          cp examples/Clock/expected_main.rs /tmp/sketch-test/src/main.rs
+          cp scripts/ci/expected/Clock.rs /tmp/sketch-test/src/main.rs
           cargo check --manifest-path /tmp/sketch-test/Cargo.toml
 
       - name: Check Interactive_Colors
         run: |
-          cp examples/Interactive_Colors/expected_main.rs /tmp/sketch-test/src/main.rs
+          cp scripts/ci/expected/Interactive_Colors.rs /tmp/sketch-test/src/main.rs
           cargo check --manifest-path /tmp/sketch-test/Cargo.toml
