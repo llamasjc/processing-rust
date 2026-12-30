@@ -206,9 +206,7 @@ Known differences on libprocessing, for now:
 
 - `specular()` only turns the shine off (black) or on; its color isn't used.
 - `cursor_image()` doesn't show the picture.
-- With lights on, a see-through fill comes out solid.
-- Edges of boxes and spheres and 3D lines are one pixel wide, whatever the
-  `stroke_weight()`.
+- `line_3d()` is one pixel wide, whatever the `stroke_weight()`.
 
 The sketch draws on a canvas of exactly its own size, which is then shown in
 the top left of the window. A window manager that won't make a window that

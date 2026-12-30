@@ -2442,7 +2442,10 @@ mod render {
             [b(c.r), b(c.g), b(c.b), b(c.a)]
         }).collect())
     }
+    /// A createGraphics() layer's id, not a picture's (those start at IMAGE_BASE).
+    pub(crate) fn is_layer(id: u64) -> bool { id > 0 && id < IMAGE_BASE }
     pub fn image_size(id: u64) -> (f32, f32) {
+        if is_layer(id) { let (w, h) = graphics_size(id); return (w as f32, h as f32); }
         let v = images().lock();
         v.get(img_index(id)).map(|i| (i.w as f32, i.h as f32)).unwrap_or((0.0, 0.0))
     }
@@ -2560,6 +2563,7 @@ mod render {
     }
     /// Draw an image scaled into (x, y, w, h), through the current transform.
     pub fn draw_image(id: u64, x: f32, y: f32, w: f32, h: f32) {
+        if is_layer(id) { return draw_graphics(id, x, y, w, h); }
         crate::record::image(id, x, y, w, h);
         let imgs = images().lock();
         let img = match imgs.get(img_index(id)) { Some(i) => i, None => return };

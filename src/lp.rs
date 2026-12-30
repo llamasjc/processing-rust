@@ -1184,50 +1184,21 @@ fn base_coords(t: Entity) {
 }
 
 pub(crate) fn box_3d(w: f32, h: f32, d: f32) {
-    solid(DrawCommand::Box { width: w, height: h, depth: d }, || {
-        let (x, y, z) = (w / 2.0, h / 2.0, d / 2.0);
-        (vec![[-x, -y, -z], [x, -y, -z], [x, y, -z], [-x, y, -z], [-x, -y, z], [x, -y, z], [x, y, z], [-x, y, z]],
-         vec![[0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4], [0, 4], [1, 5], [2, 6], [3, 7]])
-    });
+    solid(DrawCommand::Box { width: w, height: h, depth: d });
 }
 pub(crate) fn sphere(r: f32, sectors: u32, stacks: u32) {
-    solid(DrawCommand::Sphere { radius: r, sectors, stacks }, || {
-        let (v, _, e) = crate::three::sphere_mesh(r, sectors as usize, stacks as usize);
-        (v, e)
-    });
+    let c = DrawCommand::Sphere { radius: r, sectors, stacks };
+    // the mesh made here for a shader's vertex stage is the right way up
+    if crate::render::style_pub().0.is_some() && SHADING.with(|s| s.get()).is_some() && crate::shader::lp_has_vertex() { return solid(c); }
+    // libprocessing's poles are front and back, Processing's top and bottom
+    cmd(DrawCommand::PushMatrix);
+    cmd(DrawCommand::Rotate { angle: std::f32::consts::FRAC_PI_2, axis: Vec3::X });
+    solid(c);
+    cmd(DrawCommand::PopMatrix);
 }
-/// A box or sphere, and its edges. libprocessing's own outline only shows
-/// around the shape (its faces cover the edges between them), and without a
-/// fill it fills the shape white. So the edges are drawn here as well, and
-/// are all there is after no_fill().
-fn solid(c: DrawCommand, edges: impl FnOnce() -> (Vec<[f32; 3]>, Vec<[usize; 2]>)) {
-    let (fill, stroke, _) = crate::render::style_pub();
-    if let Some(f) = fill {
-        if !shaded_3d(c.clone()) {
-            // libprocessing takes a see-through fill for a solid one here,
-            // unless a blend mode is set
-            let clear = f.a < 1.0 && crate::render::blend_mode() == 0;
-            if clear { cmd(DrawCommand::BlendMode(Some(bevy::render::render_resource::BlendState::ALPHA_BLENDING))); }
-            cmd(c);
-            if clear { cmd(DrawCommand::BlendMode(None)); }
-        }
-    }
-    let Some(color) = stroke else { return };
-    let (mut v, e) = edges();
-    // a hair outside the faces, so they don't cover the edges
-    if fill.is_some() { for p in v.iter_mut().flatten() { *p *= 1.002; } }
-    if let Some(g) = line_mesh(&v, &e, color) { unlit_lines(g, color); }
-}
-/// Lines between corners, as one mesh.
-fn line_mesh(v: &[[f32; 3]], e: &[[usize; 2]], c: Color) -> Option<Entity> {
-    use bevy::mesh::{Indices, PrimitiveTopology};
-    let mut mesh = Mesh::new(PrimitiveTopology::LineList, bevy::asset::RenderAssetUsages::default());
-    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, v.to_vec());
-    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0f32, 0.0, 1.0]; v.len()]);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, vec![[c.r, c.g, c.b, 1.0]; v.len()]);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, vec![[0.0f32, 0.0]; v.len()]);
-    mesh.insert_indices(Indices::U32(e.iter().flatten().map(|i| *i as u32).collect()));
-    add_geometry(mesh)
+fn solid(c: DrawCommand) {
+    // a shader() shades the fill, so without one there's nothing for it
+    if crate::render::style_pub().0.is_none() || !shaded_3d(c.clone()) { cmd(c); }
 }
 /// camera(eye, center, up) in Processing's coordinates (see processing_coords).
 pub(crate) fn camera(eye: [f32; 3], center: [f32; 3], up: [f32; 3]) {
