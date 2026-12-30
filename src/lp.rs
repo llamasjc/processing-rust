@@ -1073,10 +1073,10 @@ pub(crate) fn begin_shape(kind: u8) {
         SHADED_SHAPE.with(|s| *s.borrow_mut() = Some((kind, Vec::new())));
         SHADED_ATTRS.with(|a| a.borrow_mut().clear());
     }
-    // engine kinds: 0 polygon, 1 POINTS, 2 LINES, 3 TRIANGLES, 4 TRIANGLE_FAN, 5 TRIANGLE_STRIP, 6 QUADS, 7 QUAD_STRIP
+    // engine kinds: 0 polygon, 1 POINTS, 2 LINES, 3 TRIANGLES, 4 TRIANGLE_STRIP, 5 TRIANGLE_FAN, 6 QUADS, 7 QUAD_STRIP
     let kind = match kind {
-        1 => ShapeKind::Points, 2 => ShapeKind::Lines, 3 => ShapeKind::Triangles, 4 => ShapeKind::TriangleFan,
-        5 => ShapeKind::TriangleStrip, 6 => ShapeKind::Quads, 7 => ShapeKind::QuadStrip, _ => ShapeKind::Polygon,
+        1 => ShapeKind::Points, 2 => ShapeKind::Lines, 3 => ShapeKind::Triangles, 4 => ShapeKind::TriangleStrip,
+        5 => ShapeKind::TriangleFan, 6 => ShapeKind::Quads, 7 => ShapeKind::QuadStrip, _ => ShapeKind::Polygon,
     };
     cmd(DrawCommand::BeginShape { kind });
 }

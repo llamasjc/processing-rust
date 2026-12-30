@@ -206,8 +206,8 @@ pub(crate) fn shape_end(close: bool) {
         match kind {
             2 => for c in scr.chunks_exact(2) { path(c, false, false); },
             3 => for c in scr.chunks_exact(3) { path(c, true, true); },
-            4 => for i in 1..scr.len().saturating_sub(1) { path(&[scr[0], scr[i], scr[i + 1]], true, true); },
-            5 => for i in 0..scr.len().saturating_sub(2) { path(&[scr[i], scr[i + 1], scr[i + 2]], true, true); },
+            4 => for i in 0..scr.len().saturating_sub(2) { path(&[scr[i], scr[i + 1], scr[i + 2]], true, true); },
+            5 => for i in 1..scr.len().saturating_sub(1) { path(&[scr[0], scr[i], scr[i + 1]], true, true); },
             6 => for c in scr.chunks_exact(4) { path(c, true, true); },
             7 => { let mut i = 0; while i + 3 < scr.len() { path(&[scr[i], scr[i + 1], scr[i + 3], scr[i + 2]], true, true); i += 2; } }
             1 => for &(x, y) in &scr { path(&[(x - weight / 2.0, y), (x + weight / 2.0, y)], false, false); },
@@ -219,8 +219,8 @@ pub(crate) fn shape_end(close: bool) {
         1 => for &(x, y) in &p { point(x, y); },
         2 => for c in p.chunks_exact(2) { push(c, false, false); },
         3 => for c in p.chunks_exact(3) { push(c, true, true); },
-        4 => for i in 1..p.len().saturating_sub(1) { push(&[p[0], p[i], p[i + 1]], true, true); },
-        5 => for i in 0..p.len().saturating_sub(2) { push(&[p[i], p[i + 1], p[i + 2]], true, true); },
+        4 => for i in 0..p.len().saturating_sub(2) { push(&[p[i], p[i + 1], p[i + 2]], true, true); },
+        5 => for i in 1..p.len().saturating_sub(1) { push(&[p[0], p[i], p[i + 1]], true, true); },
         6 => for c in p.chunks_exact(4) { push(c, true, true); },
         7 => { let mut i = 0; while i + 3 < p.len() { push(&[p[i], p[i + 1], p[i + 3], p[i + 2]], true, true); i += 2; } }
         _ => if p.len() >= 2 { push(&p, close, true); },
